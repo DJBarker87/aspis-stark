@@ -3,20 +3,20 @@
 //! ```text
 //! prove_air prove  <air.bin> <trace.bin> <public.bin> <proof.bin>
 //! prove_air verify <air.bin> <public.bin> <proof.bin>
-//! prove_air demo   <fib|chain> <log_rows> <log_blowup> <queries> <out-dir>
+//! prove_air demo   <fib|chain|masked-fib|masked-chain> <log_rows> <log_blowup> <queries> <out-dir>
 //! ```
 //!
 //! `air.bin` is an AIR description (AIR-FORMAT.md), `trace.bin` a trace file
-//! (`aspis_stark_prover::trace`), `public.bin` the public-input buffer (one piece). A
-//! description with a mask column is proved with a zero mask (`demo::ZeroMask`) and verified
-//! with the core's `NoZk` weights. Leaf salts come from 32 bytes of `/dev/urandom`.
+//! (`aspis_stark_prover::trace`), `public.bin` the public-input buffer (one piece). The
+//! validated header selects the mask weights. Each proof uses a fresh OS seed.
+//! See `MASKING.md` for the scope of prefix masking.
 //! `demo` writes `air.bin`, `trace.bin` and `public.bin` of the Fibonacci or the Poseidon2
 //! chain AIR.
 
-use aspis_stark::{Digest32, NoZk};
+use aspis_stark::Digest32;
 use aspis_stark_air::builder::encode;
-use aspis_stark_prover::air::{config_from_air, prove_air, AirEvaluator, AirRandomness};
-use aspis_stark_prover::demo::{chain_air_tight, chain_trace, fib_air, fib_trace, pub_bytes};
+use aspis_stark_prover::air::{prove_air, AirEvaluator, AirRandomness};
+use aspis_stark_prover::demo::{chain_air_tight, chain_trace, fib_air, fib_trace, masked_chain, masked_fib, pub_bytes};
 use aspis_stark_prover::trace::TraceFile;
 use aspis_stark_prover::Sha256;
 use std::io::Read;
@@ -31,9 +31,10 @@ fn read(p: &str) -> Vec<u8> {
 }
 
 fn verify(air_b: &[u8], public: &[u8], proof: &[u8]) -> Result<(), aspis_stark::Error> {
+    aspis_stark_air::validate(air_b).map_err(|_| aspis_stark::Error::Config)?;
     let air = aspis_stark_air::view(air_b).map_err(|_| aspis_stark::Error::Config)?;
-    let cfg = config_from_air(&air, Sha256.digest(&[air_b]));
-    aspis_stark::verify(&cfg, &[public], proof, &AirEvaluator { air }, &NoZk, Sha256)
+    let cfg = aspis_stark_air::stark_config(&air, aspis_stark::AirBinding::Hash(Sha256.digest(&[air_b])));
+    aspis_stark::verify(&cfg, &[public], proof, &AirEvaluator { air }, &air.weights(), Sha256)
 }
 
 fn main() {
@@ -64,18 +65,32 @@ fn main() {
                 }
             }
         }
-        Some("verify") if a.len() == 5 => match verify(&read(&a[2]), &read(&a[3]), &read(&a[4])) {
-            Ok(()) => eprintln!("accepted"),
-            Err(e) => {
-                eprintln!("rejected: {e:?}");
-                exit(1)
+        Some("verify") if a.len() == 5 => {
+            let air_b = read(&a[2]);
+            let public = read(&a[3]);
+            let proof = read(&a[4]);
+            match verify(&air_b, &public, &proof) {
+                Ok(()) => eprintln!("accepted"),
+                Err(_) => {
+                    let report = aspis_stark_explain::explain_proof(&air_b, &[&public], &proof, None);
+                    eprint!("{}", report.to_text());
+                    exit(1)
+                }
             }
-        },
+        }
         Some("demo") if a.len() == 7 => {
             let n: u8 = a[3].parse().expect("log_rows");
             let b: u8 = a[4].parse().expect("log_blowup");
             let q: u8 = a[5].parse().expect("queries");
-            let (desc, base, pv) = match a[2].as_str() {
+            let (desc, mut base, pv) = match a[2].as_str() {
+                "masked-fib" => {
+                    let (t, pv) = fib_trace((n - 1) as u32, 2, 3);
+                    (masked_fib(n, b, q), t, pv.to_vec())
+                }
+                "masked-chain" => {
+                    let (t, pv) = chain_trace(n - 1, core::array::from_fn(|i| 1000 + 17 * i as u32));
+                    (masked_chain(n, b, q), t, pv)
+                }
                 "fib" => {
                     let (t, pv) = fib_trace(n as u32, 2, 3);
                     (fib_air(n, b, q, true), t, pv.to_vec())
@@ -86,10 +101,13 @@ fn main() {
                     (chain_air_tight(n, b, q, true), t, pv)
                 }
                 _ => {
-                    eprintln!("demo: fib or chain");
+                    eprintln!("demo: fib, chain, masked-fib or masked-chain");
                     exit(2)
                 }
             };
+            if desc.masked {
+                for column in &mut base { column.resize(1 << n, 0); }
+            }
             let dir = Path::new(&a[6]);
             std::fs::create_dir_all(dir).expect("out dir");
             std::fs::write(dir.join("air.bin"), encode(&desc)).unwrap();
@@ -97,7 +115,7 @@ fn main() {
             std::fs::write(dir.join("public.bin"), pub_bytes(&pv)).unwrap();
         }
         _ => {
-            eprintln!("usage: prove_air prove <air> <trace> <public> <proof> | verify <air> <public> <proof> | demo <fib|chain> <n> <b> <q> <dir>");
+            eprintln!("usage: prove_air prove <air> <trace> <public> <proof> | verify <air> <public> <proof> | demo <fib|chain|masked-fib|masked-chain> <n> <b> <q> <dir>");
             exit(2)
         }
     }

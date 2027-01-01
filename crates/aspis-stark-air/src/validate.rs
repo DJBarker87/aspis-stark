@@ -18,37 +18,68 @@ pub struct Info {
     pub cu_ceiling: u64,
 }
 
-type Deg = [u8; 28];
-const ZERO_DEG: Deg = [0u8; 28];
+/// Byte and program location of a validation failure returned by [`validate_located`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Located {
+    pub offset: Option<usize>,
+    pub section: Option<&'static str>,
+    pub instr: Option<u32>,
+    pub register: Option<u16>,
+}
+
+/// Per-coordinate degree bounds: byte lane `j` of the four words is the bound
+/// in `alpha_j` (`j < 32`), packed so that the coordinate-wise maximum and the
+/// saturating sum run on whole words.
+type Deg = [u64; 4];
+const ZERO_DEG: Deg = [0u64; 4];
+const HI: u64 = 0x8080_8080_8080_8080;
+
+#[inline(always)]
+fn dget(a: &Deg, j: usize) -> u8 {
+    (a[j >> 3] >> (8 * (j & 7))) as u8
+}
+
+#[inline(always)]
+fn dset(a: &mut Deg, j: usize, v: u8) {
+    let sh = 8 * (j & 7);
+    a[j >> 3] = (a[j >> 3] & !(0xffu64 << sh)) | ((v as u64) << sh);
+}
+
+/// Bytewise unsigned maximum of two words.
+#[inline(always)]
+fn max8(a: u64, b: u64) -> u64 {
+    // High bit of each byte of `ge` is set exactly when that byte of `a` is
+    // at least that byte of `b` (Hacker's Delight, section 2-18).
+    let d = (a | HI) - (b & !HI);
+    let ge = ((a & !b) | (!(a ^ b) & d)) & HI;
+    let m = (ge >> 7) * 0xff;
+    (a & m) | (b & !m)
+}
+
+/// Bytewise saturating sum of two words.
+#[inline(always)]
+fn sadd8(a: u64, b: u64) -> u64 {
+    let s = ((a & !HI) + (b & !HI)) ^ ((a ^ b) & HI);
+    let carry = ((a & b) | ((a | b) & !s)) & HI;
+    s | ((carry >> 7) * 0xff)
+}
 
 #[inline(always)]
 fn dmax(a: &Deg, b: &Deg) -> Deg {
-    let mut o = ZERO_DEG;
-    let mut j = 0usize;
-    while j < 28 {
-        o[j] = if a[j] > b[j] { a[j] } else { b[j] };
-        j += 1;
-    }
-    o
+    [max8(a[0], b[0]), max8(a[1], b[1]), max8(a[2], b[2]), max8(a[3], b[3])]
 }
 
 #[inline(always)]
 fn dadd(a: &Deg, b: &Deg) -> Deg {
-    let mut o = ZERO_DEG;
-    let mut j = 0usize;
-    while j < 28 {
-        o[j] = a[j].saturating_add(b[j]);
-        j += 1;
-    }
-    o
+    [sadd8(a[0], b[0]), sadd8(a[1], b[1]), sadd8(a[2], b[2]), sadd8(a[3], b[3])]
 }
 
 #[inline(always)]
 fn dscale(a: &Deg, k: u8) -> Deg {
     let mut o = ZERO_DEG;
     let mut j = 0usize;
-    while j < 28 {
-        o[j] = a[j].saturating_mul(k);
+    while j < 32 {
+        dset(&mut o, j, dget(a, j).saturating_mul(k));
         j += 1;
     }
     o
@@ -58,7 +89,7 @@ fn opening_degree(kind: u8, n: usize) -> Deg {
     let mut o = ZERO_DEG;
     let mut j = 0usize;
     while j < n {
-        o[j] = if kind == OPEN_SUCCESSOR { (j + 1) as u8 } else { 1 };
+        dset(&mut o, j, if kind == OPEN_SUCCESSOR { (j + 1) as u8 } else { 1 });
         j += 1;
     }
     o
@@ -242,9 +273,9 @@ fn check_table(air: &Air, t: &TableView) -> Result<(), Error> {
     if t.n_entries < 1 || t.n_entries > MAX_ENTRIES {
         return Err(Error::LogUp);
     }
-    let n_sides = t.n_p + t.n_c;
-    let hi_lim = 1u32 << (n - t.nl);
-    let lo_lim = 1u32 << t.nl;
+    if t.runs {
+        return check_runs(air, t);
+    }
     let mut prev: u64 = 0;
     let mut group_key: u64 = u64::MAX;
     let mut group_count = 0u32;
@@ -254,30 +285,7 @@ fn check_table(air: &Air, t: &TableView) -> Result<(), Error> {
         let side = rd_u8(b, at) as u32;
         let block = rd_u16(b, at + 1) as u32;
         let lo = rd_u8(b, at + 3) as u32;
-        let delta = rd_u32(b, at + 4);
-        let win = rd_u8(b, at + 8) as u32;
-        let cond = rd_u8(b, at + 9);
-        let cp = rd_u16(b, at + 10) as u32;
-        if side >= n_sides || block >= hi_lim || lo >= lo_lim {
-            return Err(Error::LogUp);
-        }
-        if delta >= TAG_DELTA_LIMIT || t.tag_base as u64 + delta as u64 >= P_M31 as u64 {
-            return Err(Error::LogUp);
-        }
-        if win >= t.n_windows {
-            return Err(Error::LogUp);
-        }
-        if cond == COND_ALWAYS {
-            if cp != 0 {
-                return Err(Error::LogUp);
-            }
-        } else if cond == COND_SET || cond == COND_CLEAR {
-            if cp >= air.n_pub || b[air.pub_types + cp as usize] != PUB_BIT {
-                return Err(Error::LogUp);
-            }
-        } else {
-            return Err(Error::LogUp);
-        }
+        check_entry(air, t, side, block, lo, rd_u32(b, at + 4), rd_u8(b, at + 8) as u32, rd_u8(b, at + 9), rd_u16(b, at + 10) as u32)?;
         let key = ((side as u64) << 40) | ((lo as u64) << 20) | block as u64;
         if e > 0 && key <= prev {
             return Err(Error::LogUp);
@@ -298,48 +306,168 @@ fn check_table(air: &Air, t: &TableView) -> Result<(), Error> {
     Ok(())
 }
 
+/// Field rules of one entry (section 3.8), shared by both encodings.
+#[allow(clippy::too_many_arguments)]
+fn check_entry(air: &Air, t: &TableView, side: u32, block: u32, lo: u32, delta: u32, win: u32, cond: u8, cp: u32) -> Result<(), Error> {
+    let n = air.log_rows;
+    if side >= t.n_p + t.n_c || block >= 1u32 << (n - t.nl) || lo >= 1u32 << t.nl {
+        return Err(Error::LogUp);
+    }
+    if delta >= TAG_DELTA_LIMIT || t.tag_base as u64 + delta as u64 >= P_M31 as u64 {
+        return Err(Error::LogUp);
+    }
+    if win >= t.n_windows {
+        return Err(Error::LogUp);
+    }
+    if cond == COND_ALWAYS {
+        if cp != 0 {
+            return Err(Error::LogUp);
+        }
+    } else if cond == COND_SET || cond == COND_CLEAR {
+        if cp >= air.n_pub || air.bytes[air.pub_types + cp as usize] != PUB_BIT {
+            return Err(Error::LogUp);
+        }
+    } else {
+        return Err(Error::LogUp);
+    }
+    Ok(())
+}
+
+/// Version-2 run encoding (section 3.8.1): runs strictly increasing in
+/// `(side, lo, window, cond, cond_pub)`, each with at least one entry, blocks
+/// strictly increasing inside a run and distinct inside a `(side, lo)` group,
+/// at most 256 entries per group, and the run counts summing to `n_entries`.
+fn check_runs(air: &Air, t: &TableView) -> Result<(), Error> {
+    let b = air.bytes;
+    if t.n_runs < 1 || t.n_runs > t.n_entries {
+        return Err(Error::LogUp);
+    }
+    let mut seen = [0u64; 16];
+    let mut prev_key: u64 = 0;
+    let mut group_key: u64 = u64::MAX;
+    let mut group_count = 0u32;
+    let mut total = 0u32;
+    let mut p = t.entries_at;
+    let mut r = 0usize;
+    while r < t.n_runs as usize {
+        if p + RUN_BYTES > t.end {
+            return Err(Error::LogUp);
+        }
+        let side = rd_u8(b, p) as u32;
+        let lo = rd_u8(b, p + 1) as u32;
+        let win = rd_u8(b, p + 2) as u32;
+        let cond = rd_u8(b, p + 3);
+        let cp = rd_u16(b, p + 4) as u32;
+        let count = rd_u16(b, p + 6) as u32;
+        p += RUN_BYTES;
+        if count < 1 || p + RUN_ENTRY_BYTES * count as usize > t.end {
+            return Err(Error::LogUp);
+        }
+        let key = ((side as u64) << 48) | ((lo as u64) << 40) | ((win as u64) << 32) | ((cond as u64) << 16) | cp as u64;
+        if r > 0 && key <= prev_key {
+            return Err(Error::LogUp);
+        }
+        prev_key = key;
+        let gk = key >> 40;
+        if gk != group_key {
+            group_key = gk;
+            group_count = 0;
+            seen = [0u64; 16];
+        }
+        let mut prev_block = 0u32;
+        let mut i = 0u32;
+        while i < count {
+            let block = rd_u16(b, p) as u32;
+            check_entry(air, t, side, block, lo, rd_u32(b, p + 2), win, cond, cp)?;
+            if i > 0 && block <= prev_block {
+                return Err(Error::LogUp);
+            }
+            prev_block = block;
+            let (word, bit) = ((block >> 6) as usize, block & 63);
+            if (seen[word] >> bit) & 1 == 1 {
+                return Err(Error::LogUp);
+            }
+            seen[word] |= 1u64 << bit;
+            p += RUN_ENTRY_BYTES;
+            i += 1;
+        }
+        group_count += count;
+        if group_count > MAX_GROUP_ENTRIES {
+            return Err(Error::LogUp);
+        }
+        total += count;
+        r += 1;
+    }
+    if total != t.n_entries || p != t.end {
+        return Err(Error::LogUp);
+    }
+    Ok(())
+}
+
 const P_M31: u32 = 0x7fff_ffff;
 
-struct Checker {
+struct Checker<'a, const TRACK: bool> {
     n_regs: usize,
     def: Vec<bool>,
     deg: Vec<Deg>,
+    loc_reg: &'a mut Option<u16>,
 }
 
-impl Checker {
-    fn read(&self, r: u16) -> Result<Deg, Error> {
-        let r = r as usize;
-        if r >= self.n_regs {
+impl<const TRACK: bool> Checker<'_, TRACK> {
+    fn read(&mut self, r: u16) -> Result<Deg, Error> {
+        let ru = r as usize;
+        if ru >= self.n_regs {
+            if TRACK {
+                *self.loc_reg = Some(r);
+            }
             return Err(Error::Register);
         }
-        if !self.def[r] {
+        if !self.def[ru] {
+            if TRACK {
+                *self.loc_reg = Some(r);
+            }
             return Err(Error::Undefined);
         }
-        Ok(self.deg[r])
+        Ok(self.deg[ru])
     }
 
     /// Maximum degree over the block `x[0..m]`, checking range and definedness.
-    fn read_block(&self, x: u16, m: usize) -> Result<Deg, Error> {
-        let x = x as usize;
-        if m == 0 || x + m > self.n_regs {
+    fn read_block(&mut self, x: u16, m: usize) -> Result<Deg, Error> {
+        let xu = x as usize;
+        if m == 0 || xu + m > self.n_regs {
+            if TRACK {
+                *self.loc_reg = Some(x);
+            }
             return Err(Error::Register);
         }
         let mut d = ZERO_DEG;
         let mut i = 0usize;
         while i < m {
-            if !self.def[x + i] {
+            if !self.def[xu + i] {
+                if TRACK {
+                    *self.loc_reg = Some((xu + i) as u16);
+                }
                 return Err(Error::Undefined);
             }
-            d = dmax(&d, &self.deg[x + i]);
+            d = dmax(&d, &self.deg[xu + i]);
             i += 1;
         }
         Ok(d)
     }
 
-    fn check_out(&self, d: u16, m: usize) -> Result<(), Error> {
-        let d = d as usize;
-        if d < 2 || m == 0 || d + m > self.n_regs {
+    fn check_out(&mut self, d: u16, m: usize) -> Result<(), Error> {
+        let du = d as usize;
+        if m == 0 || du + m > self.n_regs {
+            if TRACK {
+                *self.loc_reg = Some(d);
+            }
             return Err(Error::Register);
+        }
+        if du < 2 {
+            if TRACK {
+                *self.loc_reg = Some(d);
+            }
+            return Err(Error::ConstantRegister);
         }
         Ok(())
     }
@@ -468,12 +596,39 @@ fn pos2_degree(zall: &Deg, z0: &Deg, xr: &Deg, sall: &Deg, u: &[Deg], blk: &Deg,
 
 /// Validate a description. On success every register, column, challenge,
 /// public, constant, table and row access of `evaluate` is in range.
+#[inline(never)]
 pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
-    let air = view(bytes)?;
+    let mut loc = Located::default();
+    validate_impl::<false>(bytes, &mut loc)
+}
+
+/// Validate a description, returning the error together with its byte offset,
+/// section, instruction index and register where applicable (off the on-chain path).
+pub fn validate_located(bytes: &[u8]) -> Result<Info, (Error, Located)> {
+    let mut loc = Located::default();
+    validate_impl::<true>(bytes, &mut loc).map_err(|e| (e, loc))
+}
+
+fn validate_impl<const TRACK: bool>(bytes: &[u8], loc: &mut Located) -> Result<Info, Error> {
+    let air = match view(bytes) {
+        Ok(a) => a,
+        Err(e) => {
+            if TRACK {
+                loc.section = Some("Header");
+                loc.offset = Some(0);
+            }
+            return Err(e);
+        }
+    };
     let b = air.bytes;
     let n = air.log_rows;
 
     // Shape (the trace-shape restrictions of aspis-stark `Config::validate`).
+    let sh = air.sec_start[SEC_SHAPE];
+    if TRACK {
+        loc.section = Some("Shape");
+        loc.offset = Some(sh);
+    }
     if n < MIN_LOG_ROWS || n > MAX_LOG_ROWS || n % 2 != 0 {
         return Err(Error::Shape);
     }
@@ -483,7 +638,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     if air.n_open < 1 || air.n_open as usize > MAX_OPEN {
         return Err(Error::Shape);
     }
-    let sh = air.sec_start[SEC_SHAPE];
     let digits = (n / 2) as usize;
     if air.sec_len[SEC_SHAPE] != SHAPE_FIXED + 5 * air.n_open as usize + digits {
         return Err(Error::Length);
@@ -491,6 +645,9 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     let mut open_kind = [0u8; MAX_OPEN];
     let mut o = 0usize;
     while o < air.n_open as usize {
+        if TRACK {
+            loc.offset = Some(sh + SHAPE_FIXED + 5 * o);
+        }
         let kind = rd_u8(b, sh + SHAPE_FIXED + 5 * o);
         let param = rd_u32(b, sh + SHAPE_FIXED + 1 + 5 * o);
         let ok = match kind {
@@ -508,6 +665,9 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
             }
             q += 1;
         }
+        if air.masked && kind == OPEN_XOR && param as usize >= air.active_rows() {
+            return Err(Error::Masking);
+        }
         open_kind[o] = kind;
         o += 1;
     }
@@ -516,6 +676,9 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     let mut seen = 0u32;
     let mut k = 0usize;
     while k < digits {
+        if TRACK {
+            loc.offset = Some(tau_at + k);
+        }
         let t = rd_u8(b, tau_at + k) as u32;
         if t as usize >= digits || seen & (1 << t) != 0 {
             return Err(Error::Shape);
@@ -526,6 +689,10 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
 
     // Protocol.
     let pr = air.sec_start[SEC_PROTOCOL];
+    if TRACK {
+        loc.section = Some("Protocol");
+        loc.offset = Some(pr);
+    }
     let log_blowup = rd_u8(b, pr) as u32;
     let queries = rd_u8(b, pr + 1);
     let query_blocks = rd_u8(b, pr + 2) as u32;
@@ -564,6 +731,20 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
         }
         _ => return Err(Error::Protocol),
     }
+    if air.masked {
+        let rows = 1u32 << n;
+        let h = n * (air.sumcheck_degree + 1);
+        let points = air.n_open + 1 + ood_points as u32;
+        let fibres = 4 * queries as u32;
+        // If the high row bit is in digit zero, two of the four query
+        // channels never see padding, so full rank is impossible.
+        if rd_u8(b, tau_at) as usize == digits - 1
+            || !air.zk || air.n_c1 != 1 || air.mask_col + 1 != air.n_cols || air.n_c2 < 2
+            || rows / 2 - 1 < 5 * points + fibres || rows < h + points - 1 + fibres
+        {
+            return Err(Error::Masking);
+        }
+    }
     if air.zc + n > air.n_ch || air.theta >= air.n_ch {
         return Err(Error::Protocol);
     }
@@ -577,8 +758,13 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     if rd_u8(b, pr + 23) != 2 || rd_u8(b, pr + 24) != 2 {
         return Err(Error::Protocol);
     }
+    // The two commitment trees C1 and C2 share one multiproof slot size
+    // (the verifier core's parser requires it).
+    if rd_u16(b, pr + 17) != rd_u16(b, pr + 19) {
+        return Err(Error::Protocol);
+    }
     if air.seed_len < 1
-        || air.seed_len > MAX_DOMAIN_BYTES as usize
+        || air.seed_len > MAX_SEED_DOMAIN_BYTES as usize
         || air.opening_len < 1
         || air.opening_len > MAX_DOMAIN_BYTES as usize
     {
@@ -586,11 +772,18 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     }
 
     // Public inputs: types in range, extension inputs last.
+    if TRACK {
+        loc.section = Some("PublicInputs");
+        loc.offset = Some(air.sec_start[SEC_PUBLIC]);
+    }
     if air.n_pub > MAX_PUB {
         return Err(Error::PublicTypes);
     }
     let mut p = 0u32;
     while p < air.n_pub {
+        if TRACK {
+            loc.offset = Some(air.pub_types + p as usize);
+        }
         let t = b[air.pub_types + p as usize];
         if t > PUB_EXT || (p >= air.n_small && t != PUB_EXT) {
             return Err(Error::PublicTypes);
@@ -599,11 +792,18 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     }
 
     // Constants.
+    if TRACK {
+        loc.section = Some("Constants");
+        loc.offset = Some(air.sec_start[SEC_CONST]);
+    }
     if air.n_const > MAX_CONST {
         return Err(Error::Constant);
     }
     let mut i = 0usize;
     while i < air.n_const as usize {
+        if TRACK {
+            loc.offset = Some(air.const_at + 4 * i);
+        }
         if rd_u32(b, air.const_at + 4 * i) >= P_M31 {
             return Err(Error::Constant);
         }
@@ -612,12 +812,19 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
 
     // Poseidon2.
     let po = air.sec_start[SEC_POSEIDON];
+    if TRACK {
+        loc.section = Some("Poseidon2");
+        loc.offset = Some(po);
+    }
     if b[po] > 1 {
         return Err(Error::Poseidon);
     }
     if air.poseidon_present {
         let mut i = 0usize;
         while i < 2 * POSEIDON_RC_EXT + POSEIDON_RC_INT {
+            if TRACK {
+                loc.offset = Some(air.poseidon_at + 4 * i);
+            }
             if rd_u32(b, air.poseidon_at + 4 * i) >= P_M31 {
                 return Err(Error::Poseidon);
             }
@@ -626,6 +833,9 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
         let sh_at = air.poseidon_at + 4 * (2 * POSEIDON_RC_EXT + POSEIDON_RC_INT);
         let mut i = 0usize;
         while i < POSEIDON_SHIFTS {
+            if TRACK {
+                loc.offset = Some(sh_at + i);
+            }
             if b[sh_at + i] > MAX_SHIFT {
                 return Err(Error::Poseidon);
             }
@@ -634,14 +844,28 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     }
 
     // Row sets and tables.
+    if TRACK {
+        loc.section = Some("RowSets");
+        loc.offset = Some(air.sec_start[SEC_ROWSETS]);
+    }
     let mut s = 0usize;
     while s < air.n_sets as usize {
+        if TRACK {
+            loc.offset = Some(air.set_at[s]);
+        }
         check_rowset(&air, air.set_at[s])?;
         s += 1;
+    }
+    if TRACK {
+        loc.section = Some("LogUpTables");
+        loc.offset = Some(air.sec_start[SEC_LOGUP]);
     }
     let mut tables: [Option<TableView>; 4] = [None; 4];
     let mut t = 0usize;
     while t < air.n_tables as usize {
+        if TRACK {
+            loc.offset = Some(air.table_at[t]);
+        }
         let tv = table_view(b, air.table_at[t])?;
         check_table(&air, &tv)?;
         tables[t] = Some(tv);
@@ -649,33 +873,44 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     }
 
     // Program.
+    if TRACK {
+        loc.section = Some("Program");
+        loc.offset = Some(air.sec_start[SEC_PROGRAM]);
+    }
     let n_regs = air.n_regs as usize;
     if n_regs < 2 || air.n_regs > MAX_REGS || air.n_instr < 1 || air.n_instr > MAX_INSTR {
         return Err(Error::ProgramHeader);
     }
-    let mut ck = Checker { n_regs, def: vec![false; n_regs], deg: vec![ZERO_DEG; n_regs] };
+    let mut ck = Checker::<TRACK> { n_regs, def: vec![false; n_regs], deg: vec![ZERO_DEG; n_regs], loc_reg: &mut loc.register };
     ck.def[0] = true;
     ck.def[1] = true;
     let code = &b[air.code_at..air.code_end];
     let mut pc = 0usize;
     let mut n_emit = 0u32;
+    let mut n_lanes_instr = 0u32;
     let mut n_sum = 0u32;
     // Helper sums: two per LOGUP helper column (the `h` and `(1 - act) h` terms).
     let mut helpers = 0u32;
     let mut cdeg = ZERO_DEG;
     let mut sdeg = ZERO_DEG;
-    let mut cu_total: u64 = cu::SETUP;
+    let mut cu_total: u64 = 0;
+    // Gate ledger of the ceiling (section 7): [bit = 1, bit = 0] per input.
+    let mut ledger: Vec<[u64; 2]> = vec![[0u64; 2]; air.n_pub as usize];
     let mut left = air.n_instr;
     let full_deg = {
         let mut d = ZERO_DEG;
         let mut j = 0usize;
         while j < n as usize {
-            d[j] = 1;
+            dset(&mut d, j, 1);
             j += 1;
         }
         d
     };
     while left > 0 {
+        if TRACK {
+            loc.instr = Some(air.n_instr - left);
+            loc.offset = Some(air.code_at + pc);
+        }
         if pc >= code.len() {
             return Err(Error::Truncated);
         }
@@ -695,6 +930,7 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
             OP_DOTS => 6,
             OP_POS2 => 16,
             OP_LOGUP => 13,
+            OP_LANES if air.flags & FLAG_LANES as u32 != 0 => 4,
             _ => return Err(Error::Opcode),
         };
         if pc + need > code.len() {
@@ -709,13 +945,11 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 let c = ck.read(rd_u16(ins, 5))?;
                 let deg = if op == OP_MUL { dadd(&a, &c) } else { dmax(&a, &c) };
                 ck.write(d, deg)?;
-                cu_total += if op == OP_MUL { cu::MUL } else { cu::ADD };
                 len = 7;
             }
             OP_SQR | OP_SQSUB => {
                 let a = ck.read(rd_u16(ins, 3))?;
                 ck.write(d, dscale(&a, 2))?;
-                cu_total += cu::SQR;
                 len = 5;
             }
             OP_MULC | OP_ADDC => {
@@ -724,7 +958,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     return Err(Error::Operand);
                 }
                 ck.write(d, a)?;
-                cu_total += cu::MULC;
                 len = 9;
             }
             OP_FMA => {
@@ -732,7 +965,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 let c = ck.read(rd_u16(ins, 5))?;
                 let e = ck.read(rd_u16(ins, 7))?;
                 ck.write(d, dmax(&dadd(&a, &c), &e))?;
-                cu_total += cu::FMA;
                 len = 9;
             }
             OP_PACK4 => {
@@ -743,7 +975,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     i += 1;
                 }
                 ck.write(d, m)?;
-                cu_total += cu::PACK4;
                 len = 11;
             }
             OP_PMA => {
@@ -756,7 +987,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     i += 1;
                 }
                 ck.write(d, dmax(&acc, &dadd(&sdg, &m)))?;
-                cu_total += cu::PMA;
                 len = 15;
             }
             OP_SUM => {
@@ -775,7 +1005,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     t += 1;
                 }
                 ck.write(d, dg)?;
-                cu_total += cu::SUM_BASE + cu::SUM_TERM * m as u64;
             }
             OP_LINC => {
                 let m = rd_u8(ins, 3) as usize;
@@ -795,7 +1024,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     t += 1;
                 }
                 ck.write(d, dg)?;
-                cu_total += cu::LINC_BASE + cu::LINC_TERM * m as u64;
             }
             OP_LDCOL => {
                 let col = rd_u16(ins, 3) as u32;
@@ -803,8 +1031,10 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 if col >= air.n_cols || o >= air.n_open {
                     return Err(Error::Index);
                 }
+                if air.masked && col + 1 > air.n_cols - 3 {
+                    return Err(Error::Masking);
+                }
                 ck.write(d, opening_degree(open_kind[o as usize], n as usize))?;
-                cu_total += cu::LOAD;
                 len = 6;
             }
             OP_LDCOLS => {
@@ -817,8 +1047,10 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 if col + m > air.n_cols || o >= air.n_open {
                     return Err(Error::Index);
                 }
+                if air.masked && col + m > air.n_cols - 3 {
+                    return Err(Error::Masking);
+                }
                 ck.write_block(d, m as usize, opening_degree(open_kind[o as usize], n as usize))?;
-                cu_total += cu::LOADS_BASE + cu::LOADS_TERM * m as u64;
                 len = 8;
             }
             OP_LDPUB => {
@@ -826,7 +1058,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     return Err(Error::Index);
                 }
                 ck.write(d, ZERO_DEG)?;
-                cu_total += cu::LOAD;
                 len = 5;
             }
             OP_LDCH => {
@@ -834,7 +1065,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     return Err(Error::Index);
                 }
                 ck.write(d, ZERO_DEG)?;
-                cu_total += cu::LOAD;
                 len = 5;
             }
             OP_LDCHS => {
@@ -847,7 +1077,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     return Err(Error::Index);
                 }
                 ck.write_block(d, m as usize, ZERO_DEG)?;
-                cu_total += cu::LOADS_BASE + cu::LOADS_TERM * m as u64;
                 len = 7;
             }
             OP_LDK => {
@@ -855,14 +1084,12 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     return Err(Error::Operand);
                 }
                 ck.write(d, ZERO_DEG)?;
-                cu_total += cu::LOAD;
                 len = 7;
             }
             OP_MULP => {
                 let a = ck.read(rd_u16(ins, 3))?;
                 check_sref(&air, PUB_REF + rd_u16(ins, 5) as u32)?;
                 ck.write(d, a)?;
-                cu_total += cu::MULC;
                 len = 7;
             }
             OP_SEL => {
@@ -870,7 +1097,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 let a = ck.read(rd_u16(ins, 5))?;
                 let c = ck.read(rd_u16(ins, 7))?;
                 ck.write(d, dmax(&a, &c))?;
-                cu_total += cu::SEL;
                 len = 9;
             }
             OP_EMIT | OP_EMITSUM => {
@@ -882,7 +1108,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     sdeg = dmax(&sdeg, &a);
                     n_sum += 1;
                 }
-                cu_total += cu::EMIT;
                 len = 3;
             }
             OP_SELPROD => {
@@ -894,11 +1119,10 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 let mut dg = ZERO_DEG;
                 let mut j = first;
                 while j < first + l {
-                    dg[j as usize] = 1;
+                    dset(&mut dg, j as usize, 1);
                     j += 1;
                 }
                 ck.write_block(d, 1usize << l, dg)?;
-                cu_total += cu::SELPROD_BASE + cu::SELPROD_TERM * (1u64 << l);
                 len = 5;
             }
             OP_ROWSEL => {
@@ -906,7 +1130,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     return Err(Error::Index);
                 }
                 ck.write(d, full_deg)?;
-                cu_total += cu::ROWSEL_BASE + cu::ROWSEL_TERM * n as u64;
                 len = 7;
             }
             OP_SELSUM => {
@@ -919,7 +1142,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 let hd = ck.read_block(rd_u16(ins, 4), 1usize << (n - nl))?;
                 let ld = ck.read_block(rd_u16(ins, 6), 1usize << nl)?;
                 ck.write(d, dadd(&hd, &ld))?;
-                cu_total += cu::selsum(b, at);
                 len = 8;
             }
             OP_DOTS => {
@@ -959,11 +1181,56 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     t += 1;
                 }
                 ck.write_block(d, outs, dg)?;
-                cu_total += cu::DOTS_BASE + cu::DOTS_OUT * k as u64 + cu::DOTS_TERM * m as u64 + cu::DOTS_TERM_K * (m as u64) * k as u64;
+            }
+            OP_LANES => {
+                n_lanes_instr += 1;
+                let m = rd_u8(ins, 3) as usize;
+                if m < 1 {
+                    return Err(Error::Operand);
+                }
+                len = 4 + LANES_TERM_BYTES * m;
+                if pc + len > code.len() {
+                    return Err(Error::Truncated);
+                }
+                let mut dg = ZERO_DEG;
+                // Worst-case accumulator: sum over terms of (p - 1) times the
+                // largest value of the scalar (section 4.10); must stay below 2^64.
+                let mut bound: u128 = 0;
+                let mut t = 0usize;
+                while t < m {
+                    let at = 4 + LANES_TERM_BYTES * t;
+                    dg = dmax(&dg, &ck.read(rd_u16(ins, at))?);
+                    let sr = rd_u32(ins, at + 2);
+                    check_sref(&air, sr)?;
+                    let smax: u128 = if sr < P_M31 {
+                        sr as u128
+                    } else if air.bytes[air.pub_types + (sr - PUB_REF) as usize] == PUB_BIT {
+                        1
+                    } else {
+                        (P_M31 - 1) as u128
+                    };
+                    bound += smax * (P_M31 - 1) as u128;
+                    let gate = rd_u8(ins, at + 6);
+                    let gp = rd_u16(ins, at + 7) as u32;
+                    if gate == 0 {
+                        if gp != 0 {
+                            return Err(Error::Operand);
+                        }
+                    } else if gate <= 2 {
+                        check_bit_pub(&air, gp)?;
+                    } else {
+                        return Err(Error::Operand);
+                    }
+                    t += 1;
+                }
+                if bound > u64::MAX as u128 {
+                    return Err(Error::Operand);
+                }
+                ck.write(d, dg)?;
             }
             OP_POS2 => {
                 if !air.poseidon_present {
-                    return Err(Error::Index);
+                    return Err(Error::NoPoseidon);
                 }
                 let regs_in = [
                     (rd_u16(ins, 3), 24usize),
@@ -999,7 +1266,6 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                     ck.write(d + g as u16, od[g])?;
                     g += 1;
                 }
-                cu_total += cu::POS2;
                 len = 16;
             }
             OP_LOGUP => {
@@ -1079,15 +1345,30 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
                 let inner = dmax(&dadd(&dp, &dmax(&dadd(&hmax, &dc), &ncd)), &dadd(&dc, &npd));
                 let od = dadd(&actd, &dadd(&dadd(&dp, &dc), &inner));
                 ck.write_block(d, k, od)?;
-                cu_total += cu::logup(b, &tv, k as u64);
             }
             _ => return Err(Error::Opcode),
         }
+        cu_total += cu::instruction_parts(&air, ins, &mut |p, gate, e| {
+            ledger[p as usize][if gate == 1 { 0 } else { 1 }] += e;
+        });
         pc += len;
         left -= 1;
     }
     if pc != code.len() {
         return Err(Error::Length);
+    }
+    if TRACK {
+        loc.instr = None;
+        loc.register = None;
+        loc.offset = Some(air.sec_start[SEC_PROTOCOL]);
+        loc.section = Some("Protocol");
+    }
+    // One encoding per AIR: FLAG_LANES exactly when a LANES occurs, FLAG_RUNS
+    // only with a table.
+    if (air.flags & FLAG_LANES as u32 != 0) != (n_lanes_instr > 0)
+        || (air.flags & FLAG_RUNS as u32 != 0 && air.n_tables == 0)
+    {
+        return Err(Error::Reserved);
     }
     if n_emit < 1 || n_emit > MAX_EMIT || n_sum > MAX_SUM_TERMS {
         return Err(Error::EmitCount);
@@ -1096,12 +1377,13 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     let mut saturated = false;
     let mut j = 0usize;
     while j < n as usize {
-        if cdeg[j] == 255 || sdeg[j] == 255 {
+        if dget(&cdeg, j) == 255 || dget(&sdeg, j) == 255 {
             saturated = true;
         }
-        let c = cdeg[j] as u32 + 1;
-        let s = sdeg[j] as u32;
-        let m = if c > s { c } else { s };
+        let c = dget(&cdeg, j) as u32 + 1;
+        let s = dget(&sdeg, j) as u32;
+        // Prefix masking multiplies the terminal expression by 1 - x[0].
+        let m = c.max(s) + (air.masked && j == 0) as u32;
         if m > degree {
             degree = m;
         }
@@ -1110,8 +1392,7 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     if degree > air.sumcheck_degree {
         return Err(Error::Degree);
     }
-    cu_total += cu::EMIT_COMBINE * n_emit as u64 + cu::EQ_TERM * n as u64 + cu::SUM_COMBINE * n_sum as u64;
-    cu_total += cu::publics(air.n_small as u64, (air.n_pub - air.n_small) as u64);
+    cu_total += cu::gated_worst(&ledger) + cu::epilogue(&air);
     if cu_total > CU_LIMIT {
         return Err(Error::Ceiling);
     }
@@ -1122,9 +1403,13 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     let mut t = 0usize;
     while t < air.n_tables as usize {
         if let Some(tv) = tables[t] {
-            let mut e = 0u32;
-            while e < tv.n_entries {
-                if (rd_u8(b, tv.entries_at + ENTRY_BYTES * e as usize) as u32) < tv.n_p {
+            let es = crate::air::table_entries(b, &tv);
+            let mut e = 0usize;
+            while e < es.len() {
+                if air.masked && (((es[e].block as usize) << tv.nl) | es[e].lo as usize) >= air.active_rows() {
+                    return Err(Error::Masking);
+                }
+                if (es[e].side as u32) < tv.n_p {
                     links += 1;
                 }
                 e += 1;
@@ -1152,3 +1437,39 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
     Ok(Info { n_emit, n_sum, degree, cu_ceiling: cu_total })
 }
 
+
+#[cfg(test)]
+mod deg_tests {
+    use super::*;
+
+    #[test]
+    fn swar_matches_bytes() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let edge = [0u8, 1, 2, 126, 127, 128, 129, 254, 255];
+        for i in 0..200_000u32 {
+            let (mut a, mut b) = (next(), next());
+            if i % 2 == 0 {
+                // Bytes from the edge set.
+                let (ra, rb) = (next(), next());
+                a = 0;
+                b = 0;
+                for k in 0..8 {
+                    a |= (edge[((ra >> (8 * k)) as usize) % edge.len()] as u64) << (8 * k);
+                    b |= (edge[((rb >> (8 * k)) as usize) % edge.len()] as u64) << (8 * k);
+                }
+            }
+            let (m, s) = (max8(a, b), sadd8(a, b));
+            for k in 0..8 {
+                let (p, q) = ((a >> (8 * k)) as u8, (b >> (8 * k)) as u8);
+                assert_eq!((m >> (8 * k)) as u8, p.max(q));
+                assert_eq!((s >> (8 * k)) as u8, p.saturating_add(q));
+            }
+        }
+    }
+}

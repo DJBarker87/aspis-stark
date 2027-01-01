@@ -47,7 +47,7 @@ pub enum Error {
     Counts,
     /// `config_ok128` rejects the verifier parameters (registration rule R8).
     Security,
-    /// Registration rule S1: zero knowledge on, one C1 column, mask column last.
+    /// Registration rule S1: mask slots enabled, one C1 column, mask column last.
     ScopeShape,
     /// Registration rule S2: more than 64 helper sums.
     ScopeOutputs,
@@ -71,11 +71,22 @@ pub enum Error {
     /// Rule 11 (S11): a constraint or sum-term degree reaches 255, where the
     /// degree arithmetic saturates.
     DegreeSaturated,
+    /// Rule 5: an instruction writes register 0 or 1.
+    ConstantRegister,
+    /// Rule 9: `POS2` without the Poseidon2 section.
+    NoPoseidon,
+    /// Prefix masking shape, padding, or reserved columns.
+    Masking,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Air<'a> {
     pub bytes: &'a [u8],
+    /// Format version, 1 or 2.
+    pub version: u32,
+    /// Version-2 feature flags (`FLAG_PREFIX`, `FLAG_LANES`, `FLAG_RUNS`).
+    pub flags: u32,
+    pub masked: bool,
     pub sec_start: [usize; N_SECTIONS],
     pub sec_len: [usize; N_SECTIONS],
     pub log_rows: u32,
@@ -120,7 +131,24 @@ pub struct Air<'a> {
     pub code_end: usize,
 }
 
+impl Air<'_> {
+    /// Select opening weights from the frozen description.
+    pub fn weights(&self) -> aspis_stark::masking::AirWeights {
+        use aspis_stark::masking::AirWeights;
+        if self.masked { AirWeights::Prefix } else { AirWeights::Disabled }
+    }
+
+    pub fn active_rows(&self) -> usize {
+        1usize << (self.log_rows - self.masked as u32)
+    }
+}
+
 /// Offsets of the parts of one LogUp table.
+///
+/// Version 1 stores `n_entries` entries of `ENTRY_BYTES` at `entries_at`.
+/// Version 2 stores `n_runs` runs at `entries_at`: each a `RUN_BYTES` header
+/// followed by its `count` entries of `RUN_ENTRY_BYTES`; `n_entries` is the
+/// total over all runs.
 #[derive(Clone, Copy, Debug)]
 pub struct TableView {
     pub n_p: u32,
@@ -133,12 +161,18 @@ pub struct TableView {
     pub n_entries: u32,
     pub entries_at: usize,
     pub end: usize,
+    /// Version-2 (run) encoding.
+    pub runs: bool,
+    /// Number of runs (version 2; 0 in version 1).
+    pub n_runs: u32,
 }
 
+/// The table at byte `at` of the description `b` (whose header carries the version).
 pub fn table_view(b: &[u8], at: usize) -> Result<TableView, Error> {
-    if at + 9 > b.len() {
+    if b.len() < 10 || at + 9 > b.len() {
         return Err(Error::Truncated);
     }
+    let runs = rd_u16(b, 8) == VERSION_2 && rd_u16(b, 10) & FLAG_RUNS != 0;
     let n_p = rd_u8(b, at) as u32;
     let n_c = rd_u8(b, at + 1) as u32;
     let nl = rd_u8(b, at + 2) as u32;
@@ -147,6 +181,19 @@ pub fn table_view(b: &[u8], at: usize) -> Result<TableView, Error> {
     let n_windows = rd_u8(b, at + 8) as u32;
     let windows_at = at + 9;
     let after_w = windows_at + 3 * n_windows as usize;
+    if runs {
+        if after_w + 4 > b.len() {
+            return Err(Error::Truncated);
+        }
+        let n_entries = rd_u16(b, after_w) as u32;
+        let n_runs = rd_u16(b, after_w + 2) as u32;
+        let entries_at = after_w + 4;
+        let end = entries_at + RUN_BYTES * n_runs as usize + RUN_ENTRY_BYTES * n_entries as usize;
+        if end > b.len() {
+            return Err(Error::Truncated);
+        }
+        return Ok(TableView { n_p, n_c, nl, n_lanes, tag_base, n_windows, windows_at, n_entries, entries_at, end, runs, n_runs });
+    }
     if after_w + 2 > b.len() {
         return Err(Error::Truncated);
     }
@@ -156,7 +203,101 @@ pub fn table_view(b: &[u8], at: usize) -> Result<TableView, Error> {
     if end > b.len() {
         return Err(Error::Truncated);
     }
-    Ok(TableView { n_p, n_c, nl, n_lanes, tag_base, n_windows, windows_at, n_entries, entries_at, end })
+    Ok(TableView { n_p, n_c, nl, n_lanes, tag_base, n_windows, windows_at, n_entries, entries_at, end, runs, n_runs: 0 })
+}
+
+/// One decoded table entry (the declared link set, independent of encoding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EntryRec {
+    pub side: u8,
+    pub block: u16,
+    pub lo: u8,
+    pub tag_delta: u32,
+    pub window: u8,
+    pub cond: u8,
+    pub cond_pub: u16,
+}
+
+/// The entries of a table in encoding order. For version 2 the runs are
+/// expanded; a run header whose entries run past the table end stops the
+/// expansion (the validator rejects such a table).
+pub fn table_entries(b: &[u8], t: &TableView) -> alloc::vec::Vec<EntryRec> {
+    let mut out = alloc::vec::Vec::with_capacity(t.n_entries as usize);
+    if !t.runs {
+        let mut e = 0usize;
+        while e < t.n_entries as usize {
+            let at = t.entries_at + ENTRY_BYTES * e;
+            out.push(EntryRec {
+                side: rd_u8(b, at),
+                block: rd_u16(b, at + 1),
+                lo: rd_u8(b, at + 3),
+                tag_delta: rd_u32(b, at + 4),
+                window: rd_u8(b, at + 8),
+                cond: rd_u8(b, at + 9),
+                cond_pub: rd_u16(b, at + 10),
+            });
+            e += 1;
+        }
+        return out;
+    }
+    let mut p = t.entries_at;
+    let mut r = 0usize;
+    while r < t.n_runs as usize {
+        if p + RUN_BYTES > t.end {
+            break;
+        }
+        let side = rd_u8(b, p);
+        let lo = rd_u8(b, p + 1);
+        let window = rd_u8(b, p + 2);
+        let cond = rd_u8(b, p + 3);
+        let cond_pub = rd_u16(b, p + 4);
+        let count = rd_u16(b, p + 6) as usize;
+        p += RUN_BYTES;
+        if p + RUN_ENTRY_BYTES * count > t.end {
+            break;
+        }
+        let mut i = 0usize;
+        while i < count {
+            out.push(EntryRec { side, block: rd_u16(b, p), lo, tag_delta: rd_u32(b, p + 2), window, cond, cond_pub });
+            p += RUN_ENTRY_BYTES;
+            i += 1;
+        }
+        r += 1;
+    }
+    out
+}
+
+/// Compile a declared entry list into the version-2 run encoding: the bytes
+/// after `n_entries` (that is `n_runs` u16 followed by the runs). Entries are
+/// ordered by `(side, lo, window, cond, cond_pub, block)` and every maximal
+/// stretch with the same `(side, lo, window, cond, cond_pub)` becomes one run.
+/// For a valid entry list this is the only encoding `validate` accepts.
+pub fn compile_runs(entries: &[EntryRec]) -> alloc::vec::Vec<u8> {
+    let key = |e: &EntryRec| (e.side, e.lo, e.window, e.cond, e.cond_pub, e.block);
+    let mut es: alloc::vec::Vec<EntryRec> = entries.to_vec();
+    es.sort_unstable_by_key(key);
+    let mut out = alloc::vec::Vec::with_capacity(2 + RUN_BYTES * es.len() + RUN_ENTRY_BYTES * es.len());
+    out.extend_from_slice(&[0, 0]);
+    let mut n_runs = 0u16;
+    let mut i = 0usize;
+    while i < es.len() {
+        let e = es[i];
+        let mut j = i;
+        while j < es.len() && (es[j].side, es[j].lo, es[j].window, es[j].cond, es[j].cond_pub) == (e.side, e.lo, e.window, e.cond, e.cond_pub) {
+            j += 1;
+        }
+        out.extend_from_slice(&[e.side, e.lo, e.window, e.cond]);
+        out.extend_from_slice(&e.cond_pub.to_le_bytes());
+        out.extend_from_slice(&((j - i) as u16).to_le_bytes());
+        while i < j {
+            out.extend_from_slice(&es[i].block.to_le_bytes());
+            out.extend_from_slice(&es[i].tag_delta.to_le_bytes());
+            i += 1;
+        }
+        n_runs += 1;
+    }
+    out[0..2].copy_from_slice(&n_runs.to_le_bytes());
+    out
 }
 
 /// Byte length of the row set starting at `at`, or an error if it is truncated.
@@ -200,10 +341,13 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
         }
         m += 1;
     }
-    if rd_u16(b, 8) != VERSION {
+    let version = rd_u16(b, 8);
+    if version != VERSION_1 && version != VERSION_2 {
         return Err(Error::Version);
     }
-    if rd_u16(b, 10) != 0 {
+    // Version 1 has no flags; version 2 has at least one known flag.
+    let flags = rd_u16(b, 10);
+    if (version == VERSION_1 && flags != 0) || (version == VERSION_2 && (flags == 0 || flags & !FLAGS_ALL != 0)) {
         return Err(Error::Reserved);
     }
     let total = rd_u32(b, 12) as usize;
@@ -355,6 +499,9 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
 
     Ok(Air {
         bytes,
+        version: version as u32,
+        flags: flags as u32,
+        masked: flags & FLAG_PREFIX != 0,
         sec_start,
         sec_len,
         log_rows,
@@ -406,4 +553,35 @@ pub fn pub_offset(air: &Air, p: u32) -> usize {
     } else {
         4 * air.n_small as usize + 20 * (p - air.n_small) as usize
     }
+}
+
+/// Length in bytes of the instruction at the start of `ins`, or `None` for an
+/// unknown opcode or operands past the end of `ins`.
+pub fn instr_len(ins: &[u8]) -> Option<usize> {
+    if ins.is_empty() {
+        return None;
+    }
+    let count = |at: usize| if ins.len() > at { Some(ins[at] as usize) } else { None };
+    let l = match ins[0] {
+        OP_ADD | OP_SUB | OP_MUL => 7,
+        OP_SQR | OP_SQSUB | OP_LDPUB | OP_LDCH | OP_SELPROD => 5,
+        OP_MULC | OP_ADDC | OP_FMA | OP_SEL => 9,
+        OP_PACK4 => 11,
+        OP_PMA => 15,
+        OP_SUM => 4 + 2 * count(3)?,
+        OP_LINC => 4 + LINC_TERM_BYTES * count(3)?,
+        OP_LDCOL => 6,
+        OP_LDCOLS | OP_SELSUM => 8,
+        OP_LDCHS | OP_LDK | OP_MULP | OP_ROWSEL => 7,
+        OP_EMIT | OP_EMITSUM => 3,
+        OP_DOTS => 6 + DOTS_TERM_BYTES * count(3)?,
+        OP_POS2 => 16,
+        OP_LOGUP => 13 + 6 * count(4)?,
+        OP_LANES => 4 + LANES_TERM_BYTES * count(3)?,
+        _ => return None,
+    };
+    if l > ins.len() {
+        return None;
+    }
+    Some(l)
 }

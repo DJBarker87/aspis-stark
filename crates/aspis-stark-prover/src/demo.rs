@@ -75,13 +75,23 @@ pub fn protocol(n: u8, b: u8, queries: u8, degree: u8, pre: u8, post: u8, zk: Op
 /// The two-column Fibonacci AIR of `crates/aspis-stark-air/tests/fib.rs` with one
 /// unconstrained C2 column (the core needs at least one).
 pub fn fib_air(n: u8, b: u8, queries: u8, zk: bool) -> Desc {
+    fibonacci(n, b, queries, zk, false)
+}
+
+/// The final public output is `b[2^(n-1)-1]`. Supply a full-length trace
+/// with the unused rows zeroed.
+pub fn masked_fib(n: u8, b: u8, queries: u8) -> Desc {
+    fibonacci(n, b, queries, true, true)
+}
+
+fn fibonacci(n: u8, b: u8, queries: u8, zk: bool, masked: bool) -> Desc {
     let mut p = Prog::new();
     let a = p.ldcol(0, 0);
     let bb = p.ldcol(1, 0);
     let a1 = p.ldcol(0, 1);
     let b1 = p.ldcol(1, 1);
     let first = p.rowsel(0);
-    let last = p.rowsel((1u32 << n) - 1);
+    let last = p.rowsel((1u32 << (n - masked as u8)) - 1);
     let not_last = p.sub(ONE, last);
     let t0 = p.sub(a1, bb);
     let c0 = p.mul(not_last, t0);
@@ -101,13 +111,16 @@ pub fn fib_air(n: u8, b: u8, queries: u8, zk: bool) -> Desc {
         p.emit(c);
     }
     let mut d = Desc {
+        version: if masked { 2 } else { 1 },
+        masked,
+        runs: false,
         log_rows: n,
         n_base: 2,
-        n_c2: 1,
+        n_c2: 1 + masked as u16,
         n_c1: zk as u16,
         openings: vec![IDENTITY, SUCCESSOR],
         tau: (0..n / 2).collect(),
-        protocol: schedule(n, b, queries, n + 2, if zk { Some(3) } else { None }),
+        protocol: schedule(n, b, queries, n + 2, if zk { Some(3 + masked as u16) } else { None }),
         pub_types: vec![0, 0, 0],
         consts: vec![],
         poseidon: None,
@@ -125,8 +138,21 @@ use aspis_stark_air::builder::{Poseidon2Params, ZERO};
 /// The Poseidon2-24 hash chain AIR of `crates/aspis-stark-air/tests/poseidon_chain.rs`,
 /// generalised to `2^n` rows (`2^(n-4)` blocks of sixteen rows).
 pub fn chain_air(n: u8, b: u8, queries: u8, degree: u8, zk: bool) -> Desc {
+    chain(n, b, queries, degree, zk, false)
+}
+
+/// The last active block is block 2^(n-5)-1. The prefix selector changes
+/// the bound in the high coordinate, so derive the degree after gating.
+pub fn masked_chain(n: u8, b: u8, queries: u8) -> Desc {
+    let mut d = chain(n, b, queries, n + 20, true, true);
+    d.protocol.sumcheck_degree = aspis_stark_air::validate(&aspis_stark_air::builder::encode(&d))
+        .expect("valid masked chain").degree as u8;
+    d
+}
+
+fn chain(n: u8, b: u8, queries: u8, degree: u8, zk: bool, masked: bool) -> Desc {
     use crate::poseidon24::{FINAL, INITIAL, INTERNAL, SHIFTS};
-    let blocks = 1u32 << (n - 4);
+    let blocks = 1u32 << (n - 4 - masked as u8);
     let mut p = Prog::new();
     let z = p.ldcols(0, 24, 0);
     let u = p.ldcols(24, 3, 0);
@@ -137,7 +163,7 @@ pub fn chain_air(n: u8, b: u8, queries: u8, degree: u8, zk: bool) -> Desc {
         p.emit(pos + g);
     }
     let tail = p.sum(&[lo + 11, lo + 12, lo + 13, lo + 14, lo + 15]);
-    let last = p.rowsel((1u32 << n) - 1);
+    let last = p.rowsel((1u32 << (n - masked as u8)) - 1);
     let copy = p.sub(tail, last);
     let first = p.rowsel(0);
     let out_row = p.rowsel(16 * (blocks - 1) + 11);
@@ -158,13 +184,16 @@ pub fn chain_air(n: u8, b: u8, queries: u8, degree: u8, zk: bool) -> Desc {
         }
     }
     let mut d = Desc {
+        version: if masked { 2 } else { 1 },
+        masked,
+        runs: false,
         log_rows: n,
         n_base: 27,
-        n_c2: 1,
+        n_c2: 1 + masked as u16,
         n_c1: zk as u16,
         openings: vec![IDENTITY, SUCCESSOR],
         tau: (0..n / 2).collect(),
-        protocol: schedule(n, b, queries, degree, if zk { Some(28) } else { None }),
+        protocol: schedule(n, b, queries, degree, if zk { Some(28 + masked as u16) } else { None }),
         pub_types: vec![0; 48],
         consts: vec![],
         poseidon: Some(Poseidon2Params {

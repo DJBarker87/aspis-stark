@@ -45,12 +45,13 @@ def WFc : Prop :=
   (1 ≤ cfg.d₂ ∧ cfg.d₂ ≤ cfg.N₂ - 2 ∧ 121 * cfg.d₂ * cfg.N₂ ≤ 100 * cfg.T₂^2 ∧
     1331 * 3 * cfg.N₂^2 ≤ 3 * cfg.d₂ * cfg.K₂) ∧
   (4 ≤ cfg.n ∧ cfg.base + 2 ≤ cfg.cols) ∧
+  6 ≤ cfg.dF ∧ cfg.f = cfg.n - 4 ∧
   (cfg.dO ≤ cfg.T₀ ∧ cfg.N₀ * cfg.dO < cfg.T₀^2 ∧
     cfg.N₀ * (cfg.T₀ - cfg.dO) / (cfg.T₀^2 - cfg.N₀ * cfg.dO) ≤ cfg.L)
 
 theorem wf_of_WFc {cfg : Config} (h : cfg.WFc) : cfg.WF := by
-  obtain ⟨a, b, c, l, co, q, r, f0, f1, t, j0, j1, j2, sh, l0⟩ := h
-  exact ⟨a, b, c, l, co, q, r, f0, f1, t, j0, j1, j2, sh, l0⟩
+  obtain ⟨a, b, c, l, co, q, r, f0, f1, t, j0, j1, j2, sh, deg, rounds, l0⟩ := h
+  exact ⟨a, b, c, l, co, q, r, f0, f1, t, j0, j1, j2, sh, deg, rounds, l0⟩
 
 /-- The row costs with the query charge replaced by `((T₁-1)/N₁)^q`. -/
 def rowUpper (i : Test) : ℚ :=

@@ -1,5 +1,7 @@
 //! aspis-stark: the Aspis V2 sumcheck + circle-code opening verifier, parametrised
 //! by a [`Config`]. See `INTERFACE.md` for the contract with circuit code.
+//! [`masking::AirWeights`] implements prefix mask openings. `ZK-DESIGN.md`
+//! gives the fixed-tape claim and the open adaptive privacy obligations.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -18,6 +20,7 @@ pub mod field;
 pub mod fold;
 pub mod heap;
 pub mod layout;
+pub mod masking;
 pub mod merkle;
 pub mod ok128;
 pub mod points;
@@ -31,7 +34,7 @@ pub use config::{config_ok128, AirBinding, CircuitCounts, Config, RowOffset, ZkL
 pub use error::{Error, EvalError};
 pub use evaluator::{ConstraintEvaluator, NoZk, ZkWeights};
 
-pub use verify::Challenges;
+pub use verify::{verify_explained, Challenges, VerifyStage};
 
 /// Verifies `proof` against the public-input pieces `public` under `cfg`.
 #[inline(never)]

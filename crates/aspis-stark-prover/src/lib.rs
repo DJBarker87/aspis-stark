@@ -10,6 +10,9 @@
 //! produces the point `alpha`, and the column evaluations at the opening points and at the
 //! out-of-domain circle points are batched and opened through two four-to-one folds, a
 //! final message and a final sumcheck.
+//!
+//! For prefix masking use [`air::prove_air`] with a fresh seed and a flagged
+//! version 2 description. `MASKING.md` states the fixed-tape claim and its limits.
 
 pub mod air;
 pub mod commit;
@@ -18,7 +21,9 @@ pub mod hash;
 pub mod mask;
 pub mod opening;
 pub mod poly;
+pub mod portable;
 pub mod poseidon24;
+mod prefix;
 pub mod prove;
 pub mod sumcheck;
 pub mod trace;

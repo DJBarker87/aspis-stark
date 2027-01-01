@@ -453,3 +453,20 @@ pub fn upper_le_pow2(c: &ModelConfig, e: u32) -> bool {
 pub fn ok(c: &ModelConfig) -> bool {
     wf(c) && side(c) && upper_le_pow2(c, 128)
 }
+
+/// Largest `e` in `0..=512` with `upper cfg <= 2^-e` (0 if `upper > 1`).
+pub fn bits(c: &ModelConfig) -> u32 {
+    if !upper_le_pow2(c, 0) {
+        return 0;
+    }
+    let (mut lo, mut hi) = (0u32, 512u32);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if upper_le_pow2(c, mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}

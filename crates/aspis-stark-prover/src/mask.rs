@@ -1,4 +1,5 @@
-//! Prover randomness for AIRs with a mask column (see `MASKING.md`).
+//! Seed expansion for unflagged AIRs with a mask column. Prefix AIRs use
+//! `prefix.rs` for their field draws and mask. See `MASKING.md`.
 //!
 //! From one 32-byte secret seed: the leaf-salt seeds of the three trees
 //! (`SaltSeeds::from_seed`) and the values of the mask column, one uniform element of `F`
@@ -18,7 +19,7 @@ pub const MASK_COLUMN_DOMAIN: &[u8] = b"ASPIS-STARK:PROVER:MASK-COLUMN";
 /// uniform element of `F` through `ordinary_sample_f`.
 const UNIFORM_F_LIMIT_LE_U64: [u64; 4] = [0x0000_4fff_ffff_dd00, 0x0000_1bff_ffff_ba00, 0xffff_ffff_ffff_fba0, 0xffff_ffff_ffff_ffff];
 
-fn below_limit(block: &[u8; 32]) -> bool {
+pub(crate) fn below_limit(block: &[u8; 32]) -> bool {
     let x: [u64; 4] = core::array::from_fn(|i| u64::from_le_bytes(block[8 * i..8 * i + 8].try_into().unwrap()));
     for i in (0..4).rev() {
         if x[i] != UNIFORM_F_LIMIT_LE_U64[i] {

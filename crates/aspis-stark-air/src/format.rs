@@ -1,9 +1,21 @@
-//! Constants of the version-1 byte format and little-endian readers.
+//! Constants of the byte format (versions 1 and 2) and little-endian readers.
 //!
 //! Every limit here is the one stated in `AIR-FORMAT.md`.
 
 pub const MAGIC: [u8; 8] = *b"ASPISAIR";
+/// Version 1: the original format. `VERSION` stays 1 for existing callers.
 pub const VERSION: u16 = 1;
+pub const VERSION_1: u16 = 1;
+/// Version 2: compiled copy tables (runs) and the `LANES` instruction.
+pub const VERSION_2: u16 = 2;
+/// Version-2 feature flags (header field at byte 10); version 1 has none.
+/// Prefix masking: `N/2` active rows, the terminal expression times `1 - x[0]`.
+pub const FLAG_PREFIX: u16 = 1;
+/// The `LANES` instruction may occur (and does).
+pub const FLAG_LANES: u16 = 2;
+/// LogUp tables are run-encoded (section 3.8.1).
+pub const FLAG_RUNS: u16 = 4;
+pub const FLAGS_ALL: u16 = FLAG_PREFIX | FLAG_LANES | FLAG_RUNS;
 pub const HEADER_BYTES: usize = 16;
 pub const DIRECTORY_BYTES: usize = 32;
 pub const PREFIX_BYTES: usize = HEADER_BYTES + DIRECTORY_BYTES;
@@ -40,6 +52,8 @@ pub const PROTOCOL_FIXED: usize = 41;
 /// Offset of the soundness counts (lanes, helpers, links, link degree) in Protocol.
 pub const PROTOCOL_COUNTS: usize = 34;
 pub const MAX_DOMAIN_BYTES: u32 = 255;
+/// The seed domain is hashed in one 160-byte header field by the verifier core.
+pub const MAX_SEED_DOMAIN_BYTES: u32 = 160;
 
 pub const MAX_PUB: u32 = 4096;
 pub const PUB_BASE: u8 = 0;
@@ -112,13 +126,22 @@ pub const OP_SELSUM: u8 = 0x22;
 pub const OP_DOTS: u8 = 0x23;
 pub const OP_POS2: u8 = 0x24;
 pub const OP_LOGUP: u8 = 0x25;
+/// Version 2 only.
+pub const OP_LANES: u8 = 0x26;
 
 /// Bytes of one `LINC` term: register u16 and scalar reference u32.
 pub const LINC_TERM_BYTES: usize = 6;
 /// Bytes of one `DOTS` term: src u16, block reference u32, gate u8, gate_pub u16.
 pub const DOTS_TERM_BYTES: usize = 9;
-/// Bytes of one LogUp entry.
+/// Bytes of one LogUp entry (version 1).
 pub const ENTRY_BYTES: usize = 12;
+/// Bytes of one run header of a version-2 table: side u8, lo u8, window u8,
+/// cond u8, cond_pub u16, count u16.
+pub const RUN_BYTES: usize = 8;
+/// Bytes of one entry inside a version-2 run: block u16, tag_delta u32.
+pub const RUN_ENTRY_BYTES: usize = 6;
+/// Bytes of one `LANES` term: register u16, scalar reference u32, gate u8, gate_pub u16.
+pub const LANES_TERM_BYTES: usize = 9;
 
 #[inline(always)]
 pub fn rd_u8(b: &[u8], at: usize) -> u8 {

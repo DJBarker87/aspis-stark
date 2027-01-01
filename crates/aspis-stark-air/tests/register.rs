@@ -45,6 +45,8 @@ struct Prg {
     logup_first: bool,
     /// Overwrite `h1` between LOGUP and the sum term.
     clobber_h1: bool,
+    /// Add lanes built from SUM, LINC and zero-selections (clean).
+    mix: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -105,6 +107,7 @@ const PRG: Prg = Prg {
     clobber_hi: false,
     logup_first: false,
     clobber_h1: false,
+    mix: false,
 };
 
 fn table() -> Table {
@@ -181,6 +184,19 @@ fn desc(g: Prg, f: impl Fn(&mut Desc)) -> Desc {
         } else {
             p.emit(y);
         }
+        if g.mix {
+            let b = p.ldcols(0, 3, 1);
+            let pb = p.ldpub(0);
+            let s = p.sum(&[b, b + 1, b + 2, c]);
+            let gated = p.sel(0, b + 1, ZERO);
+            let other = p.sel(0, ZERO, b + 2);
+            let both = p.sum(&[gated, other, s]);
+            let lin = p.linc(&[(b, 7), (b + 1, pub_ref(0)), (both, 0x7fff_fffe), (c, 1 << 20)]);
+            let wide = p.linc(&[(b, 0x7fff_fffe), (b + 1, 0x7fff_fffe), (b + 2, 0x7fff_fffe), (c, 0x7fff_fffe), (s, 0x7fff_fffe)]);
+            let m = p.mul(lin, pb);
+            let e = p.sub(m, wide);
+            p.emit(e);
+        }
         match g.extra {
             Extra::None => {}
             Extra::Helper => {
@@ -250,6 +266,9 @@ fn desc(g: Prg, f: impl Fn(&mut Desc)) -> Desc {
     protocol.zc = 5;
     protocol.theta = 4;
     let mut d = Desc {
+        version: 1,
+        masked: false,
+        runs: false,
         log_rows: N,
         n_base: 3,
         n_c2: 2,
@@ -429,16 +448,231 @@ fn s10_selectors() {
 }
 
 /// S8 to S11 against the transcribed Lean predicates on randomly mutated
-/// descriptions (bases: the scope base with each activity form and tail).
+/// descriptions (bases: the scope base with each activity form, in format
+/// versions 1 and 2).
 #[test]
 fn s8_s11_differential() {
-    let bases = vec![
+    let mut bases = vec![
         desc(PRG, |_| {}),
         desc(Prg { act: Act::SelSum, ..PRG }, |_| {}),
         desc(Prg { extra: Extra::Clean, ..PRG }, |_| {}),
         desc(Prg { act: Act::SelSumEarly, ..PRG }, |_| {}),
+        desc(Prg { mix: true, ..PRG }, |_| {}),
     ];
-    let st = lean_scope::differential(&bases, 6000, 7);
+    // The same in format version 2 (run tables, LANES).
+    let v2: Vec<Desc> = bases.iter().map(v2_of).collect();
+    bases.extend(v2);
+    let st = lean_scope::differential(&bases, 8000, 7);
     eprintln!("{st:?}");
     assert!(st.domain > 1000 && st.accepted > 100 && st.rej.iter().all(|&x| x > 10), "{st:?}");
+}
+
+use aspis_stark_air::air::table_view;
+use aspis_stark_air::field::F;
+use aspis_stark_air::{evaluate, view};
+
+/// Random run-time inputs for a description: claims, point, challenges and
+/// the one bit public input.
+fn inputs(d: &Desc, r: &mut Rng, bit: u32) -> (Vec<u8>, Vec<F>, Vec<F>, Vec<F>) {
+    let n_cols = (d.n_base + d.n_c2 + d.n_c1) as usize;
+    let b = encode(d);
+    let air = view(&b).unwrap();
+    let claims = (0..d.openings.len() * n_cols).map(|_| r.f()).collect();
+    let alpha = (0..d.log_rows as usize).map(|_| r.f()).collect();
+    let ch = (0..air.n_ch as usize).map(|_| r.f()).collect();
+    (pub_bytes(&[bit]), claims, alpha, ch)
+}
+
+fn v2_of(d: &Desc) -> Desc {
+    let mut e = d.to_v2();
+    e.fill_counts();
+    e
+}
+
+/// Version 2 of each base description registers with the same counts and
+/// configuration, evaluates to the same value, encodes canonically and has
+/// a different AIR id; the conversion turns SUM, LINC and zero-selections
+/// into LANES where the bound allows.
+#[test]
+fn v2_equivalent() {
+    let mut r = Rng(0x7e57_0002);
+    for g in [PRG, Prg { mix: true, ..PRG }, Prg { act: Act::SelSum, mix: true, ..PRG }, Prg { extra: Extra::Clean, ..PRG }] {
+        let d = desc(g, |_| {});
+        let e = v2_of(&d);
+        assert_eq!(e.version, 2);
+        let (b1, b2) = (encode(&d), encode(&e));
+        let (i1, i2) = (register(&b1).unwrap(), register(&b2).unwrap());
+        assert_eq!((i1.degree, i1.n_emit, i1.n_sum), (i2.degree, i2.n_emit, i2.n_sum));
+        assert_eq!(d.protocol, e.protocol);
+        assert_ne!(b1, b2);
+        assert_eq!(encode(&decode(&b2).unwrap()), b2);
+        assert_eq!(decode(&b2).unwrap().tables, d.tables);
+        let (a1, a2) = (view(&b1).unwrap(), view(&b2).unwrap());
+        let c1 = aspis_stark_air::stark_config(&a1, aspis_stark::AirBinding::None);
+        let c2 = aspis_stark_air::stark_config(&a2, aspis_stark::AirBinding::None);
+        assert_eq!(format!("{c1:?}"), format!("{c2:?}"));
+        if g.mix {
+            assert!(e.program.iter().any(|i| matches!(i, Instr::Lanes { t, .. } if t.iter().any(|q| q.gate != 0))));
+            // The five-term LINC of the largest constant does not fit and stays.
+            assert!(e.program.iter().any(|i| matches!(i, Instr::Linc { .. })));
+            assert!(!e.program.iter().any(|i| matches!(i, Instr::Sel { .. })));
+        }
+        for t in 0..200 {
+            let (pb, cl, al, ch) = inputs(&d, &mut r, t & 1);
+            assert_eq!(evaluate(&a1, &pb, &cl, &al, &ch).unwrap(), evaluate(&a2, &pb, &cl, &al, &ch).unwrap());
+        }
+    }
+}
+
+fn put_u16(x: &mut [u8], at: usize, v: u16) {
+    x[at..at + 2].copy_from_slice(&v.to_le_bytes());
+}
+
+/// `LANES` validity (section 4.10 and rule 3): version 2 only, at least one
+/// term, gates as for `DOTS`, scalar references below `P` or to base and bit
+/// inputs, and the accumulator bound.
+#[test]
+fn v2_lanes_rules() {
+    let base = desc(PRG, |_| {});
+    let with = |v: u16, t: Vec<LaneTerm>| {
+        let mut d = base.clone();
+        d.version = v;
+        let at = d.program.len() - 7;
+        let x = d.n_regs;
+        d.program.insert(at, Instr::Lanes { d: x, t });
+        d.n_regs = x + 1;
+        encode(&d)
+    };
+    let c = |sr: u32| LaneTerm { r: 2, sr, gate: 0, gate_pub: 0 };
+    assert!(validate(&with(2, vec![c(5)])).is_ok());
+    // In version 1 the LANES flag itself is invalid.
+    assert_eq!(validate(&with(1, vec![c(5)])).err(), Some(Error::Reserved));
+    assert_eq!(validate(&with(2, vec![])).err(), Some(Error::Operand));
+    assert_eq!(validate(&with(2, vec![c(0x7fff_ffff)])).err(), Some(Error::Operand));
+    assert_eq!(validate(&with(2, vec![LaneTerm { gate: 3, ..c(1) }])).err(), Some(Error::Operand));
+    assert_eq!(validate(&with(2, vec![LaneTerm { gate_pub: 1, ..c(1) }])).err(), Some(Error::Operand));
+    assert!(validate(&with(2, vec![LaneTerm { gate: 1, ..c(1) }, LaneTerm { gate: 2, ..c(9) }])).is_ok());
+    // Four terms of the largest constant fit; five do not (4 (P-1)^2 < 2^64 < 5 (P-1)^2).
+    assert!(validate(&with(2, vec![c(0x7fff_fffe); 4])).is_ok());
+    assert_eq!(validate(&with(2, vec![c(0x7fff_fffe); 5])).err(), Some(Error::Operand));
+    // 255 terms weighted by the bit input fit.
+    assert!(validate(&with(2, vec![c(0x8000_0000); 255])).is_ok());
+    // Truncated: the term count says two, the section holds one.
+    let mut b = with(2, vec![c(1)]);
+    let air = view(&b).unwrap();
+    let code = air.code_at;
+    let mut pc = code;
+    while b[pc] != aspis_stark_air::format::OP_LANES {
+        pc += instr_len(&b, pc);
+    }
+    b[pc + 3] = 2;
+    assert!(validate(&b).is_err());
+}
+
+/// Length of the instruction at byte `pc` of a description.
+fn instr_len(b: &[u8], pc: usize) -> usize {
+    use aspis_stark_air::format::*;
+    let u8_at = |o: usize| b[pc + o] as usize;
+    match b[pc] {
+        OP_ADD | OP_SUB | OP_MUL => 7,
+        OP_SQR | OP_SQSUB | OP_LDPUB | OP_LDCH => 5,
+        OP_MULC | OP_ADDC | OP_FMA | OP_SEL => 9,
+        OP_PACK4 => 11,
+        OP_PMA => 15,
+        OP_SUM => 4 + 2 * u8_at(3),
+        OP_LINC => 4 + LINC_TERM_BYTES * u8_at(3),
+        OP_LDCOL => 6,
+        OP_LDCOLS => 8,
+        OP_LDCHS | OP_LDK | OP_MULP | OP_ROWSEL => 7,
+        OP_EMIT | OP_EMITSUM => 3,
+        OP_SELPROD => 5,
+        OP_SELSUM => 8,
+        OP_DOTS => 6 + DOTS_TERM_BYTES * u8_at(3),
+        OP_POS2 => 16,
+        OP_LOGUP => 13 + 6 * u8_at(4),
+        OP_LANES => 4 + LANES_TERM_BYTES * u8_at(3),
+        _ => panic!("opcode"),
+    }
+}
+
+/// The version-2 table (section 3.8.1): the runs are the declared link set,
+/// so a schedule that differs from a canonical run list is rejected, and a
+/// well-formed change of the runs is a different link set with a different
+/// AIR id.
+#[test]
+fn v2_tampered_schedule() {
+    use aspis_stark_air::format::{RUN_BYTES, RUN_ENTRY_BYTES};
+    let d = v2_of(&desc(PRG, |_| {}));
+    let b = encode(&d);
+    register(&b).unwrap();
+    let air = view(&b).unwrap();
+    let t = table_view(&b, air.table_at[0]).unwrap();
+    assert!(t.runs);
+    // Runs of the base table, in order: (side, lo, window, cond, cond_pub):
+    // (0,0,0,0,0) [block 0], (0,0,0,1,0) [block 1], (1,1,0,0,0) [0], (1,3,0,1,0) [2].
+    assert_eq!((t.n_entries, t.n_runs), (4, 4));
+    let run = |i: usize| t.entries_at + (RUN_BYTES + RUN_ENTRY_BYTES) * i;
+    let rejects = |x: &[u8]| validate(x).is_err();
+    // Swap the first two runs (order violated).
+    let mut x = b.clone();
+    let (r0, r1) = (run(0), run(1));
+    let a: Vec<u8> = x[r0..r1].to_vec();
+    let c: Vec<u8> = x[r1..run(2)].to_vec();
+    x[r0..r0 + c.len()].copy_from_slice(&c);
+    x[r0 + c.len()..run(2)].copy_from_slice(&a);
+    assert!(rejects(&x));
+    // A run with count 0 (the next run's bytes then count as entries).
+    let mut x = b.clone();
+    put_u16(&mut x, run(1) + 6, 0);
+    assert!(rejects(&x));
+    // Counts that no longer sum to n_entries.
+    let mut x = b.clone();
+    put_u16(&mut x, t.entries_at - 4, 5);
+    assert!(rejects(&x));
+    let mut x = b.clone();
+    put_u16(&mut x, t.entries_at - 2, 3);
+    assert!(rejects(&x));
+    // The second run names block 0 again: a duplicate row in group (0, 0).
+    let mut x = b.clone();
+    put_u16(&mut x, run(1) + RUN_BYTES, 0);
+    assert!(rejects(&x));
+    // The second run gets the first run's condition: two runs with one key.
+    let mut x = b.clone();
+    x[run(1) + 3] = 0;
+    assert!(rejects(&x));
+    // Well-formed change: move the consumer entry of tag 1 from lo 1 to lo 2.
+    // The bytes validate as a table but describe another link set; the AIR id
+    // differs, and S10's row set for act = 1 is unaffected, so it registers
+    // as a different AIR.
+    let mut x = b.clone();
+    x[run(2) + 1] = 2;
+    assert!(validate(&x).is_ok());
+    assert_ne!(sha(&x), sha(&b));
+    let e = decode(&x).unwrap();
+    assert_ne!(e.tables, d.tables);
+    // Re-encoding the decoded description gives the same bytes: one encoding
+    // per link set.
+    assert_eq!(encode(&e), x);
+    // Blocks of a run must increase.
+    let mut dd = desc(PRG, |_| {});
+    dd.tables[0].entries[0].block = 3;
+    dd.tables[0].entries.sort_by_key(|e| (e.side, e.lo, e.block));
+    let mut v = dd.clone();
+    v.tables[0].entries[1].cond = 0;
+    let v = v2_of(&v);
+    let vb = encode(&v);
+    let vt = table_view(&vb, view(&vb).unwrap().table_at[0]).unwrap();
+    // One run of two entries (blocks 1 then 3) in group (0, 0); swap them.
+    let mut x = vb.clone();
+    let e0 = vt.entries_at + RUN_BYTES;
+    let first: Vec<u8> = x[e0..e0 + RUN_ENTRY_BYTES].to_vec();
+    let second: Vec<u8> = x[e0 + RUN_ENTRY_BYTES..e0 + 2 * RUN_ENTRY_BYTES].to_vec();
+    x[e0..e0 + RUN_ENTRY_BYTES].copy_from_slice(&second);
+    x[e0 + RUN_ENTRY_BYTES..e0 + 2 * RUN_ENTRY_BYTES].copy_from_slice(&first);
+    assert!(validate(&vb).is_ok() && rejects(&x));
+}
+
+fn sha(b: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(b).into()
 }

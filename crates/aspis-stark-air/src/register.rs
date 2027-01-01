@@ -1,8 +1,8 @@
-//! Registration in the proved scope (`AIR-FORMAT.md` section 5.1): `validate`
-//! (rules 1 to 13), then the static rules S1 to S7 of the Lean interface
+//! Registration checks (`AIR-FORMAT.md` section 5.1): `validate`
+//! (rules 1 to 13), then the static rules S1 to S10 of the Lean interface
 //! (`proofs/v2/starkgen/AIR-LEAN-INTERFACE.md` section 3), then rule 14,
 //! `config_ok128`. A description that passes `validate` but not these rules
-//! is a valid AIR for the interpreter outside the scope of the soundness theorem.
+//! is valid for interpretation only. Prefix gating needs a Lean refinement.
 
 use crate::air::{table_view, view, Air, Error};
 use crate::format::*;
@@ -59,14 +59,43 @@ pub fn model_params(air: &Air) -> ok128::Params {
 
 /// Rule 14: `Config.ok128 (Config.withM31 cfg)` of `StarkGen/Registration.lean`
 /// for the model configuration of the description, computed exactly.
+///
+/// `ok128::ok` is evaluated in three separate calls so that no sBPF stack
+/// frame exceeds 4,096 bytes.
+#[inline(never)]
 pub fn config_ok128(air: &Air) -> bool {
-    match ok128::derive(&model_params(air)) {
-        Some(c) => ok128::ok(&c),
+    match derive(air) {
+        Some(c) => wf_side(&c) && upper128(&c),
         None => false,
     }
 }
 
+#[inline(never)]
+fn derive(air: &Air) -> Option<alloc::boxed::Box<ok128::ModelConfig>> {
+    ok128::derive(&model_params(air)).map(alloc::boxed::Box::new)
+}
+
+#[inline(never)]
+fn wf_side(c: &ok128::ModelConfig) -> bool {
+    config_wf(c) && ok128::side(c)
+}
+
+/// `Config.WF` of `StarkGen/Config.lean`: `ok128::wf` and the two conditions
+/// `6 <= dF` and `f = n - 4`. `ok128::derive` sets `dF = 6` and `f = n - 4`
+/// (it returns `None` for `n < 4`), so every configuration built from a
+/// description satisfies both; they are checked here so that the Rust
+/// predicate is the Lean one term for term.
+pub fn config_wf(c: &ok128::ModelConfig) -> bool {
+    ok128::wf(c) && 6 <= c.d_f && c.n >= 4 && c.f == c.n - 4
+}
+
+#[inline(never)]
+fn upper128(c: &ok128::ModelConfig) -> bool {
+    ok128::upper_le_pow2(c, 128)
+}
+
 /// Rules S1 to S7 on a description that `validate` accepted.
+#[inline(never)]
 pub fn scope(air: &Air) -> Result<(), Error> {
     let b = air.bytes;
     let n = air.log_rows;
@@ -113,6 +142,7 @@ pub fn scope(air: &Air) -> Result<(), Error> {
             OP_SELPROD => (5, 1usize << rd_u8(ins, 4)),
             OP_DOTS => (6 + DOTS_TERM_BYTES * rd_u8(ins, 3) as usize, rd_u8(ins, 4) as usize + rd_u8(ins, 5) as usize),
             OP_POS2 => (16, 7),
+            OP_LANES => (4 + LANES_TERM_BYTES * rd_u8(ins, 3) as usize, 1),
             OP_EMIT | OP_EMITSUM => (3, 0),
             OP_LDCOL | OP_LDCOLS | OP_LDCH | OP_LDCHS | OP_LOGUP => (0, 0),
             _ => return Err(Error::Opcode),
@@ -209,12 +239,8 @@ pub fn scope(air: &Air) -> Result<(), Error> {
     if air.n_tables == 1 {
         let tv = table_view(b, air.table_at[0])?;
         let mut e: Vec<(u32, bool, u8, u16)> = Vec::with_capacity(tv.n_entries as usize);
-        let mut i = 0usize;
-        while i < tv.n_entries as usize {
-            let at = tv.entries_at + ENTRY_BYTES * i;
-            let producer = (rd_u8(b, at) as u32) < tv.n_p;
-            e.push((rd_u32(b, at + 4), producer, rd_u8(b, at + 9), rd_u16(b, at + 10)));
-            i += 1;
+        for x in crate::air::table_entries(b, &tv) {
+            e.push((x.tag_delta, (x.side as u32) < tv.n_p, x.cond, x.cond_pub));
         }
         e.sort_unstable();
         if e.len() % 2 != 0 {
@@ -399,6 +425,15 @@ fn regs_of(air: &Air, ins: &[u8], reads: &mut Vec<(usize, usize)>) -> (usize, us
             }
             (13 + 6 * k, d, k)
         }
+        OP_LANES => {
+            let m = rd_u8(ins, 3) as usize;
+            let mut i = 0usize;
+            while i < m {
+                reads.push((r(4 + LANES_TERM_BYTES * i), 1));
+                i += 1;
+            }
+            (4 + LANES_TERM_BYTES * m, d, 1)
+        }
         _ => (3, 0, 0),
     }
 }
@@ -416,6 +451,39 @@ fn is_selprod_block(tag: &[Tag], x: usize, first: u32, len: u32) -> bool {
 }
 
 /// Whether row `row` is in the row set at `at`.
+/// The `hi` values `h < 2^10` with row `h * 2^nl + rl` in the row set at
+/// `at`, as a bitmap.
+fn set_his(b: &[u8], at: usize, rl: u32, his: &mut [u64; 16]) {
+    *his = [0u64; 16];
+    let n_groups = rd_u8(b, at + 1) as usize;
+    let mut p = at + 2;
+    let mut g = 0usize;
+    while g < n_groups {
+        let n_lo = rd_u8(b, p) as usize;
+        let mut lo_in = false;
+        let mut i = 0usize;
+        while i < n_lo {
+            if rd_u8(b, p + 1 + i) as u32 == rl {
+                lo_in = true;
+            }
+            i += 1;
+        }
+        p += 1 + n_lo;
+        let n_hi = rd_u16(b, p) as usize;
+        if lo_in {
+            let mut i = 0usize;
+            while i < n_hi {
+                let h = rd_u16(b, p + 2 + 2 * i) as usize;
+                his[h >> 6] |= 1u64 << (h & 63);
+                i += 1;
+            }
+        }
+        p += 2 + 2 * n_hi;
+        g += 1;
+    }
+}
+
+#[allow(dead_code)]
 fn set_contains(b: &[u8], at: usize, row: u32) -> bool {
     let nl = rd_u8(b, at) as u32;
     let (rh, rl) = (row >> nl, row & ((1u32 << nl) - 1));
@@ -450,6 +518,7 @@ fn set_contains(b: &[u8], at: usize, row: u32) -> bool {
 /// Rules S8, S9 and S10 (`AIR-FORMAT.md` section 5.1) on a description that
 /// passed `validate` and S1 to S7 (so there is at most one table and one
 /// `LOGUP`, with `k = 2`).
+#[inline(never)]
 pub fn scope_lanes(air: &Air) -> Result<(), Error> {
     let b = air.bytes;
     let n = air.log_rows;
@@ -554,12 +623,19 @@ pub fn scope_lanes(air: &Air) -> Result<(), Error> {
                             let at = air.set_at[set as usize];
                             let mut ok = rd_u8(b, at) as u32 == nl;
                             if ok {
-                                let mut e = 0usize;
-                                while ok && e < tv.n_entries as usize {
-                                    let ea = tv.entries_at + ENTRY_BYTES * e;
-                                    let row = ((rd_u16(b, ea + 1) as u32) << nl) | rd_u8(b, ea + 3) as u32;
-                                    ok = set_contains(b, at, row);
-                                    e += 1;
+                                // Entries come in (side, lo, block) order: one
+                                // scan of the set per distinct lo run.
+                                let mut cur_lo = u32::MAX;
+                                let mut his = [0u64; 16];
+                                for e in crate::air::table_entries(b, &tv) {
+                                    if !ok {
+                                        break;
+                                    }
+                                    if e.lo as u32 != cur_lo {
+                                        cur_lo = e.lo as u32;
+                                        set_his(b, at, cur_lo, &mut his);
+                                    }
+                                    ok = (his[(e.block >> 6) as usize] >> (e.block & 63)) & 1 == 1;
                                 }
                             }
                             ok

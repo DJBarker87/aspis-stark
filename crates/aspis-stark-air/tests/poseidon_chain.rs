@@ -106,6 +106,9 @@ fn chain_air_uncounted() -> Desc {
         }
     }
     Desc {
+        version: 1,
+        masked: false,
+        runs: false,
         log_rows: N,
         n_base: 27,
         n_c2: 1,

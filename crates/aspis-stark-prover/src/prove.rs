@@ -33,7 +33,7 @@ pub enum ProveError {
     FinalCheck,
     /// The query sampler ran out of draws, or a transcript value is out of range.
     Transcript,
-    /// The circuit's guard failed with an error (not a retry request).
+    /// Terminal publication error. Includes prefix guard and sampler failures.
     Guard,
     /// A multiproof does not fit its slot.
     Slot,
@@ -85,7 +85,7 @@ pub fn prove_retrying<H: Digest32, R>(
     Err(ProveError::Rejected)
 }
 
-/// Zero-knowledge tables supplied by a circuit that hides its trace (configuration 1).
+/// Prover mask and boundary functionals paired with the verifier weights.
 pub trait ProverZk {
     /// The sum of the mask polynomial over the Boolean cube (the initial sumcheck claim).
     fn mask_sum(&self) -> F;
@@ -212,7 +212,7 @@ fn prove_inner<H: Digest32 + Sync, E: ConstraintEvaluator + Sync>(
     inp: &ProveInput<'_, E>,
     hash: H,
 ) -> Result<(Vec<u8>, Timings), ProveError> {
-    let t_all = std::time::Instant::now();
+    let t_all = crate::portable::Instant::now();
     let mut tm = Timings::default();
     let cfg = inp.cfg;
     if cfg.zk.is_some() != inp.zk.is_some() {
@@ -240,7 +240,7 @@ fn prove_inner<H: Digest32 + Sync, E: ConstraintEvaluator + Sync>(
     }
 
     // C1: base columns then the C1 extension columns.
-    let t0 = std::time::Instant::now();
+    let t0 = crate::portable::Instant::now();
     let dom = Domain::new(cfg);
     let base_coeffs: Vec<Vec<u32>> = inp.base.iter().map(|c| to_coeffs(cfg, c)).collect();
     let c1e_coeffs: Vec<Vec<F>> = inp.c1_ext.iter().map(|c| to_coeffs(cfg, c)).collect();
@@ -261,7 +261,7 @@ fn prove_inner<H: Digest32 + Sync, E: ConstraintEvaluator + Sync>(
     for row in 0..cfg.pre_c2_challenges {
         challenges.push(w.row(row, 0, &[]));
     }
-    let t0 = std::time::Instant::now();
+    let t0 = crate::portable::Instant::now();
     let c2_cols = (inp.c2)(&challenges)?;
     if c2_cols.len() != cfg.c2_ext_cols || c2_cols.iter().any(|c| c.len() != rows) {
         return Err(ProveError::Shape);
@@ -289,7 +289,7 @@ fn prove_inner<H: Digest32 + Sync, E: ConstraintEvaluator + Sync>(
     coeffs.extend(c2_coeffs.iter().cloned());
     coeffs.extend(c1e_coeffs.iter().cloned());
 
-    let t0 = std::time::Instant::now();
+    let t0 = crate::portable::Instant::now();
     let initial = match inp.zk {
         Some(z) => z.mask_sum(),
         None => F::ZERO,
@@ -319,7 +319,7 @@ fn prove_inner<H: Digest32 + Sync, E: ConstraintEvaluator + Sync>(
     drop(cols);
     tm.sumcheck = t0.elapsed().as_secs_f64();
 
-    let t0 = std::time::Instant::now();
+    let t0 = crate::portable::Instant::now();
     let mut payload = Vec::with_capacity(values.len() * 20);
     for v in &values {
         payload.extend_from_slice(&v.to_le_bytes());

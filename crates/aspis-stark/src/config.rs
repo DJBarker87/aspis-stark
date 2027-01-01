@@ -52,7 +52,7 @@ pub enum AirBinding {
     Hash([u8; 32]),
 }
 
-/// Zero-knowledge layout switches (the payment trace uses all three).
+/// Layout of the mask sum, boundary and mask claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ZkLayout {
     /// Column index of the sumcheck mask column `D`.
@@ -60,7 +60,7 @@ pub struct ZkLayout {
 }
 
 /// Full verifier configuration.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config<'a> {
     // ---------------------------------------------------------------- trace shape
     /// `n`: the trace has `2^n` rows; the sumcheck has `n` rounds. Even, `8..=MAX_LOG_ROWS`.
@@ -84,7 +84,7 @@ pub struct Config<'a> {
     pub pre_c2_challenges: usize,
     /// Challenge rows from the C2 root row (inclusive) to the rounds (payment: 12).
     pub post_c2_challenges: usize,
-    /// Zero-knowledge layout; `None` for circuits without hiding.
+    /// Optional mask slots. The AIR selects the actual weights.
     pub zk: Option<ZkLayout>,
     /// Sumcheck round-polynomial degree; each round sends `sumcheck_degree`
     /// coefficients (the linear one is implied). Payment: 27.

@@ -1,0 +1,63 @@
+{
+  "name": "@aspis/stark",
+  "version": "0.1.0",
+  "description": "Browser and Node.js TypeScript SDK for aspis-stark: WebAssembly Circle STARK proving, parallel chunk staging, and Solana on-chain verification",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    },
+    "./wasm/web": {
+      "types": "./wasm/web/aspis_stark_wasm.d.ts",
+      "import": "./wasm/web/aspis_stark_wasm.js"
+    },
+    "./wasm/node": {
+      "types": "./wasm/node/aspis_stark_wasm.d.ts",
+      "default": "./wasm/node/aspis_stark_wasm.js"
+    }
+  },
+  "files": [
+    "dist",
+    "wasm/web",
+    "wasm/node",
+    "demo",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "sync-devnet": "node scripts/sync-devnet.mjs",
+    "check-devnet": "node scripts/sync-devnet.mjs --check",
+    "sync-wasm": "node scripts/sync-wasm.mjs",
+    "build": "node scripts/sync-devnet.mjs --check && tsc -p tsconfig.json && node scripts/build-browser.mjs",
+    "clean": "rm -rf dist",
+    "test:unit": "node --test test/unit.test.mjs",
+    "test:e2e": "node --test test/e2e-validator.test.mjs",
+    "test:browser": "python3 test/browser_e2e.py",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dependencies": {
+    "@solana/kit": "^8.7.0",
+    "@wallet-standard/base": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

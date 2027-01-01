@@ -1,0 +1,22 @@
+[package]
+name = "aspis-stark-p3"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Compiles Plonky3 Air descriptions over Mersenne-31 into aspis-stark circuits"
+
+[dependencies]
+aspis-stark-circuit = { path = "../aspis-stark-circuit" }
+p3-air = "=0.8.0"
+p3-field = "=0.8.0"
+p3-matrix = "=0.8.0"
+p3-mersenne-31 = "=0.8.0"
+
+[dev-dependencies]
+aspis-stark-air = { path = "../aspis-stark-air", features = ["builder"] }
+aspis-stark-prover = { path = "../aspis-stark-prover" }
+p3-keccak-air = "=0.8.0"
+p3-poseidon2-air = "=0.8.0"
+p3-blake3-air = "=0.8.0"
+

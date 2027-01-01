@@ -30,7 +30,7 @@ pub struct Protocol {
     pub sumcheck_degree: u8,
     pub pre_c2: u8,
     pub post_c2: u8,
-    /// `Some(mask_col)` enables zero knowledge.
+    /// `Some(mask_col)` enables the mask slots. Prefix masking also requires `Desc::masked`.
     pub zk: Option<u16>,
     pub zc: u16,
     pub theta: u16,
@@ -142,10 +142,30 @@ pub enum Instr {
     Dots { d: u16, k: u8, flags: u8, t: Vec<DotTerm> },
     Pos2 { d: u16, z: u16, s: u16, x: u16, u: u16, blk: u16, loc: u16, rate: u8 },
     LogUp { d: u16, tbl: u8, z: u16, hi: u16, lo: u16, act: u16, lch: Vec<(u16, u16, u16)> },
+    /// Version 2: `d = sum_{t open} sr_t r_t`.
+    Lanes { d: u16, t: Vec<LaneTerm> },
+}
+
+/// One `LANES` term: register, scalar reference (constant below `P` or
+/// `pub_ref(p)` of a base or bit input), gate (0 always, 1 when the bit input
+/// `gate_pub` is 1, 2 when it is 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaneTerm {
+    pub r: u16,
+    pub sr: u32,
+    pub gate: u8,
+    pub gate_pub: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Desc {
+    /// Format version: 1, or 2 for compiled copy tables, `LANES` and prefix masking.
+    pub version: u16,
+    /// Version 2 prefix masking (flag `FLAG_PREFIX`).
+    pub masked: bool,
+    /// Version 2 run-encoded copy tables (flag `FLAG_RUNS`). The flag
+    /// `FLAG_LANES` is set exactly when the program has a `LANES`.
+    pub runs: bool,
     pub log_rows: u8,
     pub n_base: u16,
     pub n_c2: u16,
@@ -162,7 +182,131 @@ pub struct Desc {
     pub program: Vec<Instr>,
 }
 
+/// Largest value a `LANES` scalar reference can take: the constant itself,
+/// 1 for a bit input, `P - 1` for a base input (section 4.10).
+pub fn lanes_scalar_max(pub_types: &[u8], sr: u32) -> u64 {
+    if sr < PUB_REF {
+        sr as u64
+    } else if pub_types.get((sr - PUB_REF) as usize) == Some(&PUB_BIT) {
+        1
+    } else {
+        0x7fff_fffe_u64
+    }
+}
+
+/// Whether `LANES` terms with these scalar references meet the accumulator
+/// bound of section 4.10: `sum_t (P - 1) * max(sr_t) < 2^64`.
+pub fn lanes_fit(pub_types: &[u8], srs: &[u32]) -> bool {
+    let b: u128 = srs.iter().map(|&s| 0x7fff_fffe_u128 * lanes_scalar_max(pub_types, s) as u128).sum();
+    !srs.is_empty() && srs.len() <= 255 && b <= u64::MAX as u128
+}
+
 impl Desc {
+    /// The header flags of the encoding. They are written in version 1 too,
+    /// where any flag makes the bytes invalid (a version-2 feature in a
+    /// version-1 description is rejected, not dropped).
+    pub fn flags(&self) -> u16 {
+        let lanes = self.program.iter().any(|i| matches!(i, Instr::Lanes { .. }));
+        (self.masked as u16) * FLAG_PREFIX + (lanes as u16) * FLAG_LANES + (self.runs as u16) * FLAG_RUNS
+    }
+
+    /// The same AIR as a version-2 description: the table is encoded as runs
+    /// (section 3.8.1), every `LINC` whose scalars meet the `LANES` bound
+    /// becomes a `LANES`, a `SEL p a 0` or `SEL p 0 b` whose only reader is a
+    /// `SUM` or such a `LANES` becomes a gate of that term (the `SUM` becoming
+    /// a `LANES`), and a `SUM` that gains no gate stays a `SUM`. Every
+    /// emitted register keeps its value, so the evaluation result is the same
+    /// field element.
+    pub fn to_v2(&self) -> Desc {
+        let mut d = self.clone();
+        d.version = VERSION_2;
+        d.runs = !d.tables.is_empty();
+        let mut prog: Vec<Instr> = Vec::with_capacity(d.program.len());
+        for ins in &d.program {
+            prog.push(match ins {
+                Instr::Sum { d: t, r } => Instr::Lanes { d: *t, t: r.iter().map(|&x| LaneTerm { r: x, sr: 1, gate: 0, gate_pub: 0 }).collect() },
+                Instr::Linc { d: t, t: ts } if lanes_fit(&d.pub_types, &ts.iter().map(|q| q.1).collect::<Vec<_>>()) => {
+                    Instr::Lanes { d: *t, t: ts.iter().map(|&(x, sr)| LaneTerm { r: x, sr, gate: 0, gate_pub: 0 }).collect() }
+                }
+                other => other.clone(),
+            });
+        }
+        // Fold single-use zero selections into LANES gates.
+        let reads_of = |ins: &Instr| -> Vec<u16> {
+            let mut o = Vec::new();
+            let mut tmp = ins.clone();
+            crate::builder::for_each_read(&mut tmp, &mut |r: &mut u16| o.push(*r));
+            o
+        };
+        let mut i = 0usize;
+        while i < prog.len() {
+            if let Instr::Sel { d: sd, p, a, b } = prog[i].clone() {
+                let (src, gate) = if b == ZERO {
+                    (a, 1u8)
+                } else if a == ZERO {
+                    (b, 2u8)
+                } else {
+                    i += 1;
+                    continue;
+                };
+                // The readers of `sd` before it is written again.
+                let mut readers = Vec::new();
+                let mut j = i + 1;
+                let mut src_rewritten = false;
+                while j < prog.len() {
+                    let rs = reads_of(&prog[j]);
+                    let n = rs.iter().filter(|&&r| r == sd).count();
+                    if n > 0 {
+                        readers.push((j, n));
+                    }
+                    let ws = writes_of(&prog[j]);
+                    if ws.contains(&src) {
+                        src_rewritten = true;
+                    }
+                    if ws.contains(&sd) {
+                        break;
+                    }
+                    if src_rewritten && !readers.is_empty() {
+                        break;
+                    }
+                    j += 1;
+                }
+                let ok = readers.len() == 1
+                    && readers[0].1 == 1
+                    && !src_rewritten
+                    && matches!(&prog[readers[0].0], Instr::Lanes { t, .. } if t.iter().any(|q| q.r == sd && q.gate == 0));
+                if ok {
+                    if let Instr::Lanes { t, .. } = &mut prog[readers[0].0] {
+                        for q in t.iter_mut() {
+                            if q.r == sd && q.gate == 0 {
+                                q.r = src;
+                                q.gate = gate;
+                                q.gate_pub = p;
+                            }
+                        }
+                    }
+                    prog.remove(i);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        // A SUM that gained no gate is cheaper as a SUM.
+        for ins in prog.iter_mut() {
+            if let Instr::Lanes { d: t, t: ts } = ins {
+                if ts.iter().all(|q| q.sr == 1 && q.gate == 0) && self_was_sum(&self.program, *t) {
+                    *ins = Instr::Sum { d: *t, r: ts.iter().map(|q| q.r).collect() };
+                }
+            }
+        }
+        d.program = prog;
+        // Nothing to flag: the description stays in version 1.
+        if d.flags() == 0 {
+            return self.clone();
+        }
+        d
+    }
+
     /// Set the soundness counts of the Protocol section from the program and tables.
     pub fn fill_counts(&mut self) {
         let mut lanes = 0u16;
@@ -357,6 +501,17 @@ pub fn encode_instr(o: &mut Vec<u8>, ins: &Instr) {
                 p16(o, x.gate_pub);
             }
         }
+        Instr::Lanes { d, t } => {
+            p8(o, OP_LANES);
+            p16(o, *d);
+            p8(o, t.len() as u8);
+            for x in t {
+                p16(o, x.r);
+                p32(o, x.sr);
+                p8(o, x.gate);
+                p16(o, x.gate_pub);
+            }
+        }
         Instr::Pos2 { d, z, s, x, u, blk, loc, rate } => {
             p8(o, OP_POS2);
             for v in [d, z, s, x, u, blk, loc] {
@@ -506,14 +661,31 @@ pub fn encode(desc: &Desc) -> Vec<u8> {
                 }
             }
             p16(o, t.entries.len() as u16);
-            for e in &t.entries {
-                p8(o, e.side);
-                p16(o, e.block);
-                p8(o, e.lo);
-                p32(o, e.tag_delta);
-                p8(o, e.window);
-                p8(o, e.cond);
-                p16(o, e.cond_pub);
+            if desc.version == VERSION_2 && desc.runs {
+                let recs: Vec<crate::air::EntryRec> = t
+                    .entries
+                    .iter()
+                    .map(|e| crate::air::EntryRec {
+                        side: e.side,
+                        block: e.block,
+                        lo: e.lo,
+                        tag_delta: e.tag_delta,
+                        window: e.window,
+                        cond: e.cond,
+                        cond_pub: e.cond_pub,
+                    })
+                    .collect();
+                o.extend_from_slice(&crate::air::compile_runs(&recs));
+            } else {
+                for e in &t.entries {
+                    p8(o, e.side);
+                    p16(o, e.block);
+                    p8(o, e.lo);
+                    p32(o, e.tag_delta);
+                    p8(o, e.window);
+                    p8(o, e.cond);
+                    p16(o, e.cond_pub);
+                }
             }
         }
     }
@@ -528,8 +700,8 @@ pub fn encode(desc: &Desc) -> Vec<u8> {
     let total: usize = PREFIX_BYTES + secs.iter().map(|s| s.len()).sum::<usize>();
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&MAGIC);
-    p16(&mut out, VERSION);
-    p16(&mut out, 0);
+    p16(&mut out, desc.version);
+    p16(&mut out, desc.flags());
     p32(&mut out, total as u32);
     for s in &secs {
         p32(&mut out, s.len() as u32);
@@ -636,6 +808,15 @@ fn decode_instr(r: &mut Rd) -> Result<Instr, Error> {
                 t.push(DotTerm { src: r.u16()?, br: r.u32()?, gate: r.u8()?, gate_pub: r.u16()? });
             }
             Instr::Dots { d, k, flags, t }
+        }
+        OP_LANES => {
+            let d = r.u16()?;
+            let m = r.u8()?;
+            let mut t = Vec::new();
+            for _ in 0..m {
+                t.push(LaneTerm { r: r.u16()?, sr: r.u32()?, gate: r.u8()?, gate_pub: r.u16()? });
+            }
+            Instr::Lanes { d, t }
         }
         OP_POS2 => Instr::Pos2 {
             d: r.u16()?,
@@ -841,16 +1022,38 @@ pub fn decode(b: &[u8]) -> Result<Desc, Error> {
         }
         let ne = r.u16()?;
         let mut entries = Vec::new();
-        for _ in 0..ne {
-            entries.push(Entry {
-                side: r.u8()?,
-                block: r.u16()?,
-                lo: r.u8()?,
-                tag_delta: r.u32()?,
-                window: r.u8()?,
-                cond: r.u8()?,
-                cond_pub: r.u16()?,
-            });
+        if air.flags & FLAG_RUNS as u32 != 0 {
+            let n_runs = r.u16()?;
+            for _ in 0..n_runs {
+                let side = r.u8()?;
+                let lo = r.u8()?;
+                let window = r.u8()?;
+                let cond = r.u8()?;
+                let cond_pub = r.u16()?;
+                let count = r.u16()?;
+                for _ in 0..count {
+                    let block = r.u16()?;
+                    let tag_delta = r.u32()?;
+                    entries.push(Entry { side, block, lo, tag_delta, window, cond, cond_pub });
+                }
+            }
+            if entries.len() != ne as usize {
+                return Err(Error::LogUp);
+            }
+            // The declared order of the builder is (side, lo, block).
+            entries.sort_by_key(|e| (e.side, e.lo, e.block));
+        } else {
+            for _ in 0..ne {
+                entries.push(Entry {
+                    side: r.u8()?,
+                    block: r.u16()?,
+                    lo: r.u8()?,
+                    tag_delta: r.u32()?,
+                    window: r.u8()?,
+                    cond: r.u8()?,
+                    cond_pub: r.u16()?,
+                });
+            }
         }
         tables.push(Table { n_p, n_c, nl, n_lanes, tag_base, windows, entries });
     }
@@ -864,6 +1067,9 @@ pub fn decode(b: &[u8]) -> Result<Desc, Error> {
     }
     r.done()?;
     Ok(Desc {
+        version: air.version as u16,
+        masked: air.masked,
+        runs: air.flags & FLAG_RUNS as u32 != 0,
         log_rows,
         n_base,
         n_c2,
@@ -1000,6 +1206,12 @@ impl Prog {
         self.instrs.push(Instr::Pos2 { d, z, s, x, u, blk, loc, rate });
         d
     }
+    /// Version 2: `d = sum_t [gate_t] sr_t r_t`.
+    pub fn lanes(&mut self, t: &[LaneTerm]) -> u16 {
+        let d = self.alloc(1);
+        self.instrs.push(Instr::Lanes { d, t: t.to_vec() });
+        d
+    }
     pub fn logup(&mut self, tbl: u8, z: u16, hi: u16, lo: u16, act: u16, lch: &[(u16, u16, u16)]) -> u16 {
         let d = self.alloc(lch.len() as u16);
         self.instrs.push(Instr::LogUp { d, tbl, z, hi, lo, act, lch: lch.to_vec() });
@@ -1010,4 +1222,98 @@ impl Prog {
 /// Scalar reference to public input `p`.
 pub const fn pub_ref(p: u16) -> u32 {
     PUB_REF + p as u32
+}
+
+/// Call `f` on every register operand an instruction reads.
+pub fn for_each_read(ins: &mut Instr, f: &mut dyn FnMut(&mut u16)) {
+    match ins {
+        Instr::Add { a, b, .. } | Instr::Sub { a, b, .. } | Instr::Mul { a, b, .. } | Instr::Sel { a, b, .. } => {
+            f(a);
+            f(b)
+        }
+        Instr::Sqr { a, .. } | Instr::SqSub { a, .. } | Instr::MulC { a, .. } | Instr::AddC { a, .. } | Instr::MulP { a, .. } => f(a),
+        Instr::Fma { a, b, c, .. } => {
+            f(a);
+            f(b);
+            f(c)
+        }
+        Instr::Pack4 { v, .. } => v.iter_mut().for_each(|x| f(x)),
+        Instr::Pma { acc, s, v, .. } => {
+            f(acc);
+            f(s);
+            v.iter_mut().for_each(|x| f(x))
+        }
+        Instr::Sum { r, .. } => r.iter_mut().for_each(|x| f(x)),
+        Instr::Linc { t, .. } => t.iter_mut().for_each(|q| f(&mut q.0)),
+        Instr::Lanes { t, .. } => t.iter_mut().for_each(|q| f(&mut q.r)),
+        Instr::Dots { t, .. } => t.iter_mut().for_each(|q| f(&mut q.src)),
+        Instr::Emit { a } | Instr::EmitSum { a } => f(a),
+        // Blocks: only the first register is passed; callers that need the
+        // whole block use the Lean-style `reads` of the test transcription.
+        Instr::SelSum { hi, lo, .. } => {
+            f(hi);
+            f(lo)
+        }
+        Instr::Pos2 { z, s, x, u, blk, loc, .. } => {
+            f(z);
+            f(s);
+            f(x);
+            f(u);
+            f(blk);
+            f(loc)
+        }
+        Instr::LogUp { z, hi, lo, act, lch, .. } => {
+            f(z);
+            f(hi);
+            f(lo);
+            f(act);
+            for q in lch.iter_mut() {
+                f(&mut q.0);
+                f(&mut q.1);
+                f(&mut q.2)
+            }
+        }
+        Instr::LdCol { .. } | Instr::LdCols { .. } | Instr::LdPub { .. } | Instr::LdCh { .. } | Instr::LdChs { .. } | Instr::LdK { .. } => {}
+        Instr::SelProd { .. } | Instr::RowSel { .. } => {}
+    }
+}
+
+/// The first output register and the output count of an instruction.
+fn writes_of(ins: &Instr) -> Vec<u16> {
+    let (d, m): (u16, u16) = match ins {
+        Instr::LdCols { d, m, .. } | Instr::LdChs { d, m, .. } => (*d, *m),
+        Instr::SelProd { d, len, .. } => (*d, 1 << len),
+        Instr::Dots { d, k, flags, .. } => (*d, *k as u16 + *flags as u16),
+        Instr::Pos2 { d, .. } => (*d, 7),
+        Instr::LogUp { d, lch, .. } => (*d, lch.len() as u16),
+        Instr::Emit { .. } | Instr::EmitSum { .. } => (0, 0),
+        Instr::Add { d, .. }
+        | Instr::Sub { d, .. }
+        | Instr::Mul { d, .. }
+        | Instr::Sqr { d, .. }
+        | Instr::MulC { d, .. }
+        | Instr::AddC { d, .. }
+        | Instr::Fma { d, .. }
+        | Instr::SqSub { d, .. }
+        | Instr::Pack4 { d, .. }
+        | Instr::Pma { d, .. }
+        | Instr::Sum { d, .. }
+        | Instr::Linc { d, .. }
+        | Instr::Lanes { d, .. }
+        | Instr::LdCol { d, .. }
+        | Instr::LdPub { d, .. }
+        | Instr::LdCh { d, .. }
+        | Instr::LdK { d, .. }
+        | Instr::MulP { d, .. }
+        | Instr::Sel { d, .. }
+        | Instr::RowSel { d, .. }
+        | Instr::SelSum { d, .. } => (*d, 1),
+    };
+    (d..d + m).collect()
+}
+
+/// Whether some `SUM` of `prog` writes register `d` (the conversion in
+/// `Desc::to_v2` keeps output registers).
+fn self_was_sum(prog: &[Instr], d: u16) -> bool {
+    prog.iter().any(|i| matches!(i, Instr::Sum { d: t, .. } if *t == d))
 }

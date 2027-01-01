@@ -92,7 +92,7 @@ pub fn pub_bytes(vals: &[u32]) -> Vec<u8> {
 }
 
 /// Protocol parameters of the V2 payment verifier with `post_c2` challenges,
-/// no challenges before C2, no zero knowledge, zerocheck point at 0 and the
+/// no challenges before C2, no mask slots, zerocheck point at 0 and the
 /// combination challenge right after it.
 pub fn plain_protocol(log_rows: u8, sumcheck_degree: u8) -> Protocol {
     Protocol {

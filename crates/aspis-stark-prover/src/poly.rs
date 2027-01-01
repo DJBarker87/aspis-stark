@@ -231,19 +231,7 @@ pub fn phi_inverse(x: u32, y: u32, h: [u32; 4]) -> [u32; 4] {
 
 /// Splits `0..count` over the available cores and runs `f(lo, hi)` on each part.
 pub fn par_ranges<R: Send, Fun: Fn(usize, usize) -> R + Sync>(count: usize, f: Fun) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1).min(16).max(1);
-    let parts = threads.min(count.max(1));
-    let chunk = (count + parts - 1) / parts.max(1);
-    std::thread::scope(|s| {
-        let mut handles = Vec::new();
-        for p in 0..parts {
-            let lo = p * chunk;
-            let hi = ((p + 1) * chunk).min(count);
-            let f = &f;
-            handles.push(s.spawn(move || f(lo, hi)));
-        }
-        handles.into_iter().map(|h| h.join().expect("worker")).collect()
-    })
+    crate::portable::par_ranges(count, f)
 }
 
 #[inline(always)]

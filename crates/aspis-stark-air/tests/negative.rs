@@ -69,6 +69,9 @@ fn base_uncounted() -> Desc {
     let hs = p.mul(h, ch);
     p.emit_sum(hs);
     Desc {
+        version: 1,
+        masked: false,
+        runs: false,
         log_rows: N,
         n_base: 27,
         n_c2: 1,
@@ -150,10 +153,21 @@ fn rule1_framing() {
     x[0] ^= 1;
     rej_bytes(&x, Error::Magic);
     let mut x = b.clone();
-    put16(&mut x, 8, 2);
+    put16(&mut x, 8, 3);
+    rej_bytes(&x, Error::Version);
+    let mut x = b.clone();
+    put16(&mut x, 8, 0);
     rej_bytes(&x, Error::Version);
     let mut x = b.clone();
     put16(&mut x, 10, 1);
+    rej_bytes(&x, Error::Reserved);
+    // Version 2 needs at least one known flag.
+    let mut x = b.clone();
+    put16(&mut x, 8, 2);
+    rej_bytes(&x, Error::Reserved);
+    let mut x = b.clone();
+    put16(&mut x, 8, 2);
+    put16(&mut x, 10, 8);
     rej_bytes(&x, Error::Reserved);
     let mut x = b.clone();
     put32(&mut x, 12, b.len() as u32 + 1);
@@ -254,6 +268,9 @@ fn rule2_protocol_boundaries() {
     let mut d = base();
     d.protocol.pre_c2 = 46; // n_ch + n + 1 = 64
     validate(&encode(&d)).unwrap();
+    let mut d = base();
+    d.protocol.seed_domain = vec![7; 160];
+    validate(&encode(&d)).unwrap();
 }
 
 #[test]
@@ -285,7 +302,8 @@ fn rule2_protocol() {
         ("slot nodes 0", Box::new(|p| p.slot_nodes[1] = 0)),
         ("fold arity", Box::new(|p| p.fold_log_arity = [3, 2])),
         ("empty seed domain", Box::new(|p| p.seed_domain.clear())),
-        ("seed domain over 255", Box::new(|p| p.seed_domain = vec![7; 256])),
+        ("seed domain over 160", Box::new(|p| p.seed_domain = vec![7; 161])),
+        ("C1 and C2 slot sizes differ", Box::new(|p| p.slot_nodes[1] = p.slot_nodes[0] + 1)),
         ("empty opening domain", Box::new(|p| p.opening_domain.clear())),
     ];
     for (name, f) in cases {
@@ -502,7 +520,7 @@ fn rule5_constant_registers() {
             Instr::Sqr { a, .. } => Some(Instr::Sqr { d: r, a: *a }),
             _ => None,
         });
-        rej(&d, Error::Register);
+        rej(&d, Error::ConstantRegister);
     }
 }
 
@@ -634,7 +652,7 @@ fn rule8_operands() {
 fn rule9_pos2_without_parameters() {
     let mut d = base();
     d.poseidon = None;
-    rej(&d, Error::Index);
+    rej(&d, Error::NoPoseidon);
 }
 
 // Rule 10: emit counts.
@@ -735,4 +753,30 @@ fn air_id_changes_with_one_byte() {
     assert_eq!(b.len(), b2.len());
     assert_eq!(b.iter().zip(&b2).filter(|(x, y)| x != y).count(), 1);
     assert_ne!(Sha256::digest(&b2), id);
+}
+
+/// Version-2 flags have one meaning each: `FLAG_LANES` exactly when the
+/// program has a `LANES`; tables may be run-encoded or not, independently.
+#[test]
+fn v2_flag_canonicality() {
+    use aspis_stark_air::format::*;
+    let mut d = base();
+    d.version = 2;
+    d.runs = true;
+    let b = encode(&d);
+    assert_eq!(u16::from_le_bytes([b[10], b[11]]), FLAG_RUNS);
+    validate(&b).unwrap();
+    let mut x = b.clone();
+    put16(&mut x, 10, FLAG_RUNS | FLAG_LANES);
+    rej_bytes(&x, Error::Reserved);
+    // LANES with entry-encoded tables.
+    let mut e = base();
+    e.version = 2;
+    let lane = e.n_regs;
+    e.program.insert(0, Instr::Lanes { d: lane, t: vec![LaneTerm { r: 1, sr: 3, gate: 0, gate_pub: 0 }] });
+    e.n_regs += 1;
+    let b = encode(&e);
+    assert_eq!(u16::from_le_bytes([b[10], b[11]]), FLAG_LANES);
+    validate(&b).unwrap();
+    assert_eq!(decode(&b).unwrap(), e);
 }

@@ -47,7 +47,7 @@ pub struct ConfigParams<'a> {
     pub tau: [u8; (MAX_LOG_ROWS / 2) as usize],
     pub pre_c2_challenges: usize,
     pub post_c2_challenges: usize,
-    /// `Some(mask_col)` when the description enables zero knowledge.
+    /// `Some(mask_col)` when the description uses mask slots. Obtain weights from `Air::weights()`.
     pub zk_mask_col: Option<usize>,
     pub sumcheck_degree: usize,
     pub log_blowup: u32,

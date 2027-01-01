@@ -76,7 +76,7 @@ def msgsOf (T : V2.Sound.IOP.Messages B E K) : Messages v2 (Fin 524288) B E K :=
 
 def linksOf (L : V2.Sound.IOP.Links E) : Links v2 E := ⟨L.enabled, L.src, L.dst, L.shared, L.tags⟩
 
-def relOf (R : V2.Sound.IOP.Relation B E) : Relation v2 B E := ⟨31, by decide, R.lanes, R.copies⟩
+def relOf (R : V2.Sound.IOP.Relation B E) : Relation v2 B E := ⟨31, Fin.castLEEmb (by decide), R.lanes, R.copies⟩
 
 def scanOf (s : V2.Sound.IOP.Scan) : Scan (Fin 524288) := ⟨s.order, s.distinct, by convert s.all⟩
 

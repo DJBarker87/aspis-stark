@@ -132,6 +132,9 @@ structure Config.WF (cfg : Config) : Prop where
   /-- Trace shape: at least four variables (two four-to-one folds), and
   base, helper and mask columns. -/
   shape : 4 ≤ cfg.n ∧ cfg.base + 2 ≤ cfg.cols
+  /-- Two cubic factors and the remaining Boolean coordinates. -/
+  foldDegree : 6 ≤ cfg.dF
+  rounds : cfg.f = cfg.n - 4
   /-- The Johnson list bound on the circle code is at most `L`
   (`Sound/Johnson.lean`, `full_list`). -/
   list₀ : cfg.dO ≤ cfg.T₀ ∧ cfg.N₀ * cfg.dO < cfg.T₀^2 ∧
@@ -212,6 +215,8 @@ theorem v2_wf : v2.WF where
   johnson₁ := by norm_num [v2, k1]
   johnson₂ := by norm_num [v2, k2]
   shape := by norm_num [v2]
+  foldDegree := le_rfl
+  rounds := rfl
   list₀ := by norm_num [v2]
 
 /-- At the V2 configuration the parametric error is exactly `R`. -/

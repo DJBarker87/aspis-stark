@@ -85,6 +85,16 @@ pub trait ZkWeights {
 
 `m` is all zero on entry (this is the first contribution to it). Adds the weights of the boundary claim (batching kind 0) and of the mask point (kind `1 + num_points`, coefficient `k_mask = kappa^(1 + num_points)`) to the 4x4 fold-position matrix of the final-sumcheck check, given the final equality table `eq` (`2^(n-4)` entries). The payment implementation is the V2 `accum_inactive_and_mask_f`. `NoZk` is the implementation for circuits without hiding; an AIR without ZK never needs this trait.
 
+For a generic bytecode AIR, validate the description before using
+`air.weights()` with its evaluator and configuration. The version 2 prefix
+flag selects `masking::AirWeights::Prefix`. The evaluator gates the entire
+result by `1 - alpha[0]` and the weights contract the final
+`n (sumcheck_degree + 1)` coefficients of D with successive powers of the
+round challenges. The boundary weights vanish. Flag 0 selects
+`AirWeights::Disabled`, equivalent to `NoZk`. Both use the existing wire
+slots. `Config.zk` alone carries no privacy guarantee.
+[ZK-DESIGN.md](ZK-DESIGN.md) gives the fixed-tape experiment.
+
 ## (c) Transcript seed and AIR hash
 
 The semantic transcript state starts as

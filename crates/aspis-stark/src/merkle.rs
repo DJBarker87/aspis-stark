@@ -407,6 +407,115 @@ fn merged_tree_pair<H: Digest32>(
     verify_parents_pair_prefixed(hash, cfg.tree_levels(), root0, root1, &mut idx, &mut buf_a0, &mut buf_a1, d, nodes0, nodes1)
 }
 
+/// Per-tree Merkle verification error returned by [`walk_tree`] (diagnostics only,
+/// off the on-chain hot path).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WalkError {
+    /// Two queries at the same position opened different leaves: `(first_query, second_query)`.
+    Duplicate { first_query: usize, second_query: usize },
+    /// A query position exceeded the tree's leaf count or the query list was empty.
+    IndexOutOfRange,
+    /// The slot ran out of sibling nodes at `level` while requiring `needed` nodes.
+    Exhausted { level: usize, needed: usize },
+    /// The recomputed root differed from the committed root.
+    Root { got: [u8; 32] },
+    /// A non-zero byte appeared in the unused trailing part of the slot, at proof offset `offset`.
+    Padding { offset: usize },
+    /// Fallible allocation failed.
+    Allocation,
+}
+
+/// Walks a single Merkle tree (`tree` = 0 for C1, 1 for C2, 2 for folded) using the
+/// core's exact leaf tags, key order and parent hashing, returning the recomputed root
+/// or a structured [`WalkError`]. Off the on-chain `verify` path.
+pub fn walk_tree<H: Digest32>(
+    cfg: &Config,
+    lay: &Layout,
+    proof: &[u8],
+    queries: &[u32],
+    root: &[u8; 32],
+    tree: usize,
+    hash: H,
+) -> Result<[u8; 32], WalkError> {
+    let mut keys = merged_keys(queries).map_err(|_| WalkError::Allocation)?;
+    if tree == 2 {
+        let mut i = 0;
+        while i < keys.len() {
+            let k = keys[i];
+            keys[i] = ((k >> 10u32) << 8u32) | (k & 255);
+            i += 1;
+        }
+        // Re-sort because shifting by 2 preserves order when queries were sorted.
+    }
+    let nq = keys.len();
+    let mut idx = filled(nq, 0u32).map_err(|_| WalkError::Allocation)?;
+    let mut first_q = filled(nq, 0usize).map_err(|_| WalkError::Allocation)?;
+    let mut buf_a = filled(nq, PrefixedNode::new_parent_prefixed()).map_err(|_| WalkError::Allocation)?;
+    let mut dup = [0u8; 32];
+    let mut d = 0usize;
+    let mut t = 0usize;
+    while t < nq {
+        let key = keys[t];
+        t += 1;
+        let index = (key >> 8u32) as u32;
+        let qi = (key & 0xff) as usize;
+        let start = lay.off_openings + qi * lay.opening;
+        let q = &proof[start..start + lay.opening];
+        if d > 0 && idx[d - 1] == index {
+            batch_leaf_into(lay, hash, tree, q, &mut dup);
+            if &buf_a[d - 1].0[8..40] != &dup {
+                return Err(WalkError::Duplicate { first_query: first_q[d - 1], second_query: qi });
+            }
+            continue;
+        }
+        batch_leaf_into(lay, hash, tree, q, buf_a[d].digest_mut());
+        idx[d] = index;
+        first_q[d] = qi;
+        d += 1;
+    }
+    let levels = cfg.tree_levels();
+    if d == 0 || d > idx.len() || idx[d - 1] >= (1u32 << (levels as u32)) {
+        return Err(WalkError::IndexOutOfRange);
+    }
+    let nodes = &proof[lay.slot_off[tree]..lay.slot_off[tree + 1]];
+    let mut buf_b = filled(buf_a.len(), PrefixedNode::new_parent_prefixed()).map_err(|_| WalkError::Allocation)?;
+    let mut sib_buf = PrefixedNode::new_parent_prefixed();
+    let mut n = d;
+    let mut at = 0usize;
+    let mut level = 0usize;
+    while level < levels {
+        let step = if level & 1 == 0 {
+            parent_level(hash, &mut idx, n, at, &mut sib_buf, &buf_a, &mut buf_b, nodes)
+        } else {
+            parent_level(hash, &mut idx, n, at, &mut sib_buf, &buf_b, &mut buf_a, nodes)
+        };
+        match step {
+            Some((w, end)) => {
+                n = w;
+                at = end;
+            }
+            None => {
+                return Err(WalkError::Exhausted { level, needed: nodes.len() / 32 + 1 });
+            }
+        }
+        level += 1;
+    }
+    let got_slice = if levels & 1 == 1 { &buf_b[0].0[8..40] } else { &buf_a[0].0[8..40] };
+    let mut got = [0u8; 32];
+    got.copy_from_slice(got_slice);
+    if n != 1 || idx[0] != 0 || &got != root {
+        return Err(WalkError::Root { got });
+    }
+    let mut p = at;
+    while p < nodes.len() {
+        if nodes[p] != 0 {
+            return Err(WalkError::Padding { offset: lay.slot_off[tree] + p });
+        }
+        p += 1;
+    }
+    Ok(got)
+}
+
 /// Authenticates every opened leaf: C1 and C2 together, then the folded tree.
 #[inline(never)]
 pub fn merged_merkle<H: Digest32>(

@@ -178,7 +178,7 @@ pub struct SemanticOut {
 /// Reads one semantic row: parses and absorbs the record, draws the row sample and
 /// advances the running sum. Returns `(end, state, sample, running)`.
 #[inline(always)]
-fn read_row<H: Digest32>(
+pub fn read_row<H: Digest32>(
     lay: &Layout,
     cfg: &Config,
     row: usize,

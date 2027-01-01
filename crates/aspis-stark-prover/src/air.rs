@@ -208,6 +208,16 @@ impl<'a> RowMachine<'a> {
                     regs[*d as usize] = acc;
                     src[*d as usize] = None;
                 }
+                Instr::Lanes { d, t } => {
+                    let mut acc = F::ZERO;
+                    for term in t {
+                        if self.gate_open(term.gate, term.gate_pub) {
+                            acc = acc.add(regs[term.r as usize].mul(lift(self.scalar(term.sr))));
+                        }
+                    }
+                    regs[*d as usize] = acc;
+                    src[*d as usize] = None;
+                }
                 Instr::Linc { d, t } => {
                     let mut acc = F::ZERO;
                     for (r, sr) in t {
@@ -452,7 +462,7 @@ pub fn check_rows(desc: &Desc, air: Air<'_>, publics: &[u8], cols: &[Vec<F>], ch
     let n = desc.log_rows as usize;
     let m = RowMachine::new(desc, air, publics);
     let mut sums = F::ZERO;
-    for r in 0..(1usize << n) {
+    for r in 0..air.active_rows() {
         let out = m.run(&row_claims(desc, cols, r), &bits_point(r, n), ch, None);
         if let Some(i) = out.constraints.iter().position(|c| *c != F::ZERO) {
             return Err((r, i));
@@ -470,45 +480,7 @@ pub fn check_rows(desc: &Desc, air: Air<'_>, publics: &[u8], cols: &[Vec<F>], ch
 /// The verifier `Config` of a registered description (`interface::config_params`), bound to
 /// the SHA-256 of the description.
 pub fn config_from_air<'a>(air: &Air<'a>, air_hash: [u8; 32]) -> Config<'a> {
-    use aspis_stark::config::{MAX_DIGITS, MAX_POINTS};
-    use aspis_stark_air::interface::{config_params, RowOffset as AR};
-    let p = config_params(air);
-    let mut points = [aspis_stark::RowOffset::Current; MAX_POINTS];
-    for i in 0..p.num_points.min(MAX_POINTS) {
-        points[i] = match p.points[i] {
-            AR::Current => aspis_stark::RowOffset::Current,
-            AR::Next => aspis_stark::RowOffset::Next,
-            AR::Xor(m) => aspis_stark::RowOffset::Xor(m),
-        };
-    }
-    let mut tau = [0u8; MAX_DIGITS];
-    tau.copy_from_slice(&p.tau[..MAX_DIGITS]);
-    Config {
-        log_rows: p.log_rows,
-        base_cols: p.base_cols,
-        c2_ext_cols: p.c2_ext_cols,
-        c1_ext_cols: p.c1_ext_cols,
-        points,
-        num_points: p.num_points,
-        tau,
-        pre_c2_challenges: p.pre_c2_challenges,
-        post_c2_challenges: p.post_c2_challenges,
-        zk: p.zk_mask_col.map(|mask_col| aspis_stark::ZkLayout { mask_col }),
-        sumcheck_degree: p.sumcheck_degree,
-        log_blowup: p.log_blowup,
-        queries: p.queries,
-        query_blocks: p.query_blocks,
-        query_draws: p.query_draws,
-        ood_points: p.ood_points,
-        ood_max_attempts: p.ood_max_attempts,
-        slot_nodes: p.slot_nodes,
-        fold_log_arity: p.fold_log_arity,
-        magic: p.magic,
-        variant: p.variant,
-        seed_domain: p.seed_domain,
-        opening_domain: p.opening_domain,
-        air_binding: aspis_stark::AirBinding::Hash(air_hash),
-    }
+    aspis_stark_air::stark_config(air, aspis_stark::AirBinding::Hash(air_hash))
 }
 
 /// Errors of [`prove_air`].
@@ -521,11 +493,12 @@ pub enum AirProveError {
 
 /// Prover randomness of [`prove_air`].
 pub enum AirRandomness<'a> {
-    /// Everything from one 32-byte secret seed ([`crate::mask::from_seed`]): leaf salts and,
-    /// if the description has a mask column, that column's values; the sumcheck mask is zero
-    /// and the verifier uses the core's `NoZk` weights. `c1_ext` excludes the mask column.
+    /// Fresh secret randomness per attempt. All modes derive leaf salts and
+    /// fill the optional mask column, which `c1_ext` excludes. Only the
+    /// version 2 prefix flag enables padding and a nonzero sumcheck mask.
+    /// See `MASKING.md` for the fixed-tape claim.
     Seed([u8; 32]),
-    /// The circuit's own zero-knowledge tables and salts (configuration 1 as an AIR);
+    /// The circuit's own mask and salts for unflagged AIRs such as the payment.
     /// `c1_ext` includes the mask column if there is one.
     Explicit { zk: Option<&'a (dyn crate::ProverZk + Sync)>, salts: crate::SaltSeeds },
 }
@@ -566,6 +539,19 @@ pub fn prove_air_config<H: aspis_stark::Digest32 + Sync>(
     beyond_limits: bool,
     hash: H,
 ) -> Result<(Vec<u8>, crate::prove::Timings), AirProveError> {
+    if air.masked || desc.masked {
+        if unchecked || beyond_limits {
+            return Err(AirProveError::Prove(crate::ProveError::Config));
+        }
+        // Prefix publication gets one attempt. Do not expose the generic
+        // retry signal for a rank failure or exhausted sampler.
+        return crate::prefix::prove(air, desc, cfg, public, base, c1_ext, rnd, hash)
+            .map_err(|err| match err {
+                AirProveError::Prove(crate::ProveError::Rejected | crate::ProveError::Transcript) =>
+                    AirProveError::Prove(crate::ProveError::Guard),
+                other => other,
+            });
+    }
     let eval = AirEvaluator { air };
     let pubs = concat(public);
     let base_f: Vec<Vec<F>> = base.iter().map(|c| c.iter().map(|&v| lift(v)).collect()).collect();

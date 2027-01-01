@@ -203,6 +203,137 @@ fn side_sums(
     out
 }
 
+/// Version-2 side sums over the run encoding. Inside a run the loop adds the
+/// block selectors and their tag-weighted values into register accumulators
+/// with no branch; the condition is tested once per run, and each
+/// `(side, lo, window)` block of runs costs one multiplication by its `lo`
+/// selector. The result equals `side_sums` over the same entries.
+#[inline(never)]
+fn side_sums_runs(
+    b: &[u8],
+    t: &TableView,
+    hi: &[F],
+    lo: &[F],
+    publics: &[u8],
+    wins: &[F],
+    k: usize,
+    scratch: &mut [[u64; 5]],
+) -> SideSums {
+    let nw = t.n_windows as usize;
+    let n_sides = (t.n_p + t.n_c) as usize;
+    let mut out = SideSums { v: [F::ZERO; 32], w: [F::ZERO; 8] };
+    let tag_base = t.tag_base as u64;
+    let nr = t.n_runs as usize;
+    let tb = &b[..t.end];
+    let mut p = t.entries_at;
+    let mut r = 0usize;
+    let mut side = 0usize;
+    while side < n_sides {
+        let mut wt_dot = DenseDot::new();
+        let mut tag_dot = DenseDot::new();
+        let mut side_mask = 0u64;
+        while r < nr && tb[p] as usize == side {
+            let g_lo = tb[p + 1];
+            let mut hsum = [0u64; 5];
+            let mut dsum = [0u64; 5];
+            // Row sums of the runs whose condition fails; the weight sum of
+            // the group is `hsum - off` (every run's sum is in `hsum`).
+            let mut off = [0u64; 5];
+            while r < nr && tb[p] as usize == side && tb[p + 1] == g_lo {
+                let win = tb[p + 2];
+                let (mut r0, mut r1, mut r2, mut r3, mut r4) = (0u64, 0u64, 0u64, 0u64, 0u64);
+                while r < nr && tb[p] as usize == side && tb[p + 1] == g_lo && tb[p + 2] == win {
+                    let cond = tb[p + 3];
+                    let cp = rd_u16(tb, p + 4) as usize;
+                    let count = rd_u16(tb, p + 6) as usize;
+                    p += RUN_BYTES;
+                    let run = &tb[p..p + RUN_ENTRY_BYTES * count];
+                    p += RUN_ENTRY_BYTES * count;
+                    let before = [r0, r1, r2, r3, r4];
+                    let (mut d0, mut d1, mut d2, mut d3, mut d4) = (dsum[0], dsum[1], dsum[2], dsum[3], dsum[4]);
+                    for c in run.chunks_exact(RUN_ENTRY_BYTES) {
+                        let block = u16::from_le_bytes([c[0], c[1]]) as usize;
+                        let delta = u32::from_le_bytes([c[2], c[3], c[4], c[5]]) as u64;
+                        let h = hi[block].0;
+                        let (h0, h1, h2, h3, h4) = (h[0] as u64, h[1] as u64, h[2] as u64, h[3] as u64, h[4] as u64);
+                        r0 += h0;
+                        r1 += h1;
+                        r2 += h2;
+                        r3 += h3;
+                        r4 += h4;
+                        d0 += h0 * delta;
+                        d1 += h1 * delta;
+                        d2 += h2 * delta;
+                        d3 += h3 * delta;
+                        d4 += h4 * delta;
+                    }
+                    dsum = [d0, d1, d2, d3, d4];
+                    if cond != COND_ALWAYS {
+                        let bit = rd_u32(publics, 4 * cp);
+                        if (bit == 1) != (cond == COND_SET) {
+                            off[0] += r0 - before[0];
+                            off[1] += r1 - before[1];
+                            off[2] += r2 - before[2];
+                            off[3] += r3 - before[3];
+                            off[4] += r4 - before[4];
+                        }
+                    }
+                    r += 1;
+                }
+                let g = [r0, r1, r2, r3, r4];
+                acc_add_raw(&mut hsum, &g);
+                let m = reduce5(&g).mul_raw(lo[g_lo as usize]);
+                acc_add_raw(&mut scratch[win as usize], &m);
+                side_mask |= 1u64 << (win as u32);
+            }
+            let asum = [hsum[0] - off[0], hsum[1] - off[1], hsum[2] - off[2], hsum[3] - off[3], hsum[4] - off[4]];
+            let low = lo[g_lo as usize];
+            let tag_sum = Quintic([
+                red_u64(fold_m31(hsum[0]) * tag_base + dsum[0]),
+                red_u64(fold_m31(hsum[1]) * tag_base + dsum[1]),
+                red_u64(fold_m31(hsum[2]) * tag_base + dsum[2]),
+                red_u64(fold_m31(hsum[3]) * tag_base + dsum[3]),
+                red_u64(fold_m31(hsum[4]) * tag_base + dsum[4]),
+            ]);
+            tag_dot.push(low, tag_sum);
+            wt_dot.push(low, reduce5(&asum));
+        }
+        out.w[side] = wt_dot.finish();
+        let tag_acc = tag_dot.finish();
+        // Reduce each used window sum once (in place), then one dot product
+        // over the used windows per challenge.
+        let mut w = 0usize;
+        while w < nw {
+            if (side_mask >> (w as u32)) & 1 == 1 {
+                let f = reduce5(&scratch[w]).0;
+                scratch[w] = [f[0] as u64, f[1] as u64, f[2] as u64, f[3] as u64, f[4] as u64];
+            }
+            w += 1;
+        }
+        let mut j = 0usize;
+        while j < k {
+            let mut d = DenseDot::new();
+            let mut w = 0usize;
+            while w < nw {
+                if (side_mask >> (w as u32)) & 1 == 1 {
+                    let s = &scratch[w];
+                    d.push(Quintic([s[0] as u32, s[1] as u32, s[2] as u32, s[3] as u32, s[4] as u32]), wins[j * 64 + w]);
+                }
+                w += 1;
+            }
+            out.v[side * 4 + j] = tag_acc.add(d.finish());
+            j += 1;
+        }
+        let mut w = 0usize;
+        while w < nw {
+            scratch[w] = [0u64; 5];
+            w += 1;
+        }
+        side += 1;
+    }
+    out
+}
+
 /// Fraction sum over sides `from..to`: returns `(N, D)` with
 /// `D = prod delta` and `N = sum w_s prod_{t != s} delta_t`.
 #[inline(always)]
@@ -240,7 +371,11 @@ pub fn logup(
         j += 1;
     }
     let mut scratch: Vec<[u64; 5]> = vec![[0u64; 5]; 2 * nw];
-    let sums = side_sums(b, t, hi, lo, publics, &wins, k, &mut scratch);
+    let sums = if t.runs {
+        side_sums_runs(b, t, hi, lo, publics, &wins, k, &mut scratch)
+    } else {
+        side_sums(b, t, hi, lo, publics, &wins, k, &mut scratch)
+    };
     let np = t.n_p as usize;
     let nsides = np + t.n_c as usize;
     let mut j = 0usize;

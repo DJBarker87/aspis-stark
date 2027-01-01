@@ -96,7 +96,7 @@ pub fn parse_and_scan(cfg: &Config, lay: &Layout, proof: &[u8]) -> Result<(), Er
 /// `claim = boundary + kappa * (h_0 + sum_{j>=1} g_j h_j)`, `h_j = sum_k kappa^k V_{k+1, j}`
 /// over the claim sets then the OOD points.
 #[inline(never)]
-fn batch_claim(cfg: &Config, g: &[G], values: &[F], ood_bytes: &[u8], boundary: G, kappa: F) -> Result<G, Error> {
+pub fn batch_claim(cfg: &Config, g: &[G], values: &[F], ood_bytes: &[u8], boundary: G, kappa: F) -> Result<G, Error> {
     let cols = g.len();
     let sets = cfg.claim_sets();
     let npts = cfg.ood_points;
@@ -238,4 +238,155 @@ pub fn verify_inner<H: Digest32, E: ConstraintEvaluator, Z: ZkWeights>(
     }
     let folded_root: [u8; 32] = proof[lay.off_folded_root..lay.off_round1].try_into().unwrap();
     merged_merkle(cfg, &lay, proof, &queries, &roots, &folded_root, hash)
+}
+
+/// Verification stage returned by [`verify_explained`] (diagnostics only, off the
+/// on-chain `verify` path).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifyStage {
+    Config,
+    Parse,
+    Semantic,
+    Ood,
+    Opening,
+    Queries,
+    Geometry,
+    FirstFold,
+    FinalCertificate,
+    FinalRelation,
+    Merkle,
+}
+
+/// Located-error verification for off-chain diagnostics: returns `Err((error, stage, detail))`
+/// where `detail` is the semantic row index (`Semantic`), the tree index (`Merkle`: 0=C1, 1=C2,
+/// 2=folded), or 0 otherwise. Never called on the on-chain [`crate::verify`] path.
+pub fn verify_explained<H: Digest32, E: ConstraintEvaluator, Z: ZkWeights>(
+    cfg: &Config,
+    public: &[&[u8]],
+    proof: &[u8],
+    eval: &E,
+    zk: &Z,
+    hash: H,
+) -> Result<(), (Error, VerifyStage, usize)> {
+    cfg.validate().map_err(|e| (e, VerifyStage::Config, 0))?;
+    let lay = Layout::new(cfg);
+    parse_and_scan(cfg, &lay, proof).map_err(|e| (e, VerifyStage::Parse, 0))?;
+
+    let sem = &proof[lay.off_semantic..lay.off_semantic + lay.semantic_bytes];
+    let mut state = crate::semantic::seed(cfg, public, &sem[..32], hash)
+        .map_err(|e| (e, VerifyStage::Config, 0))?;
+    let nch = cfg.num_challenges();
+    let n = cfg.log_rows as usize;
+    let mut challenges = filled(nch, F::ZERO).map_err(|e| (e, VerifyStage::Semantic, 0))?;
+    let mut alpha = filled(n, F::ZERO).map_err(|e| (e, VerifyStage::Semantic, 0))?;
+    let mut running = F::ZERO;
+    let mut at = 32usize;
+    let mut row = 0usize;
+    while row < lay.claims_row {
+        let (end, next, sample, sum) =
+            crate::semantic::read_row(&lay, cfg, row, sem, at, hash, state, running)
+                .map_err(|e| (e, VerifyStage::Semantic, row))?;
+        at = end;
+        state = next;
+        running = sum;
+        if row < nch {
+            challenges[row] = sample;
+        } else {
+            alpha[row - nch] = sample;
+        }
+        row += 1;
+    }
+    let tail = &sem[at..];
+    let payload = crate::semantic::parse_record(&lay, cfg, lay.claims_row, tail)
+        .map_err(|e| (e, VerifyStage::Semantic, lay.claims_row))?;
+    let cols = lay.cols;
+    let values = crate::semantic::decode_f_slice(payload, cfg.claim_sets() * cols)
+        .map_err(|e| (e, VerifyStage::Semantic, lay.claims_row))?;
+    let c = eval
+        .evaluate(cfg, public, &values[..cfg.num_points * cols], &alpha, &challenges)
+        .map_err(|_| (Error::Semantic, VerifyStage::Semantic, lay.claims_row))?;
+    let expected = match cfg.zk {
+        Some(zkl) => values[cfg.num_points * cols + zkl.mask_col].add(challenges[nch - 1].mul(c)),
+        None => c,
+    };
+    if running != expected {
+        return Err((Error::Semantic, VerifyStage::Semantic, lay.claims_row));
+    }
+
+    let record_len = RECORD_HEADER + lay.claims_payload;
+    let record = &sem[lay.semantic_bytes - record_len..];
+    let mut z = [QuinticCirclePoint { x: F::ZERO, y: F::ZERO }; crate::config::MAX_OOD];
+    let state = sample_ood(cfg, state, lay.claims_row as u8, record, hash, &mut z)
+        .ok_or((Error::Semantic, VerifyStage::Ood, 0))?;
+    let z = &z[..cfg.ood_points];
+
+    let c2_at = 32 + RECORD_HEADER * lay.c2_row + RECORD_HEADER;
+    let roots: [[u8; 32]; 2] = [sem[..32].try_into().unwrap(), sem[c2_at..c2_at + 32].try_into().unwrap()];
+    let ood_bytes = &proof[lay.off_ood..lay.off_inactive];
+    let boundary_bytes = &proof[lay.off_inactive..lay.off_round0];
+    let boundary = if cfg.zk.is_some() {
+        G::from_le_bytes(boundary_bytes).ok_or((Error::Parse, VerifyStage::Opening, 0))?
+    } else {
+        G::ZERO
+    };
+    let mut t = Transcript::new(hash, state, cfg.opening_domain, cfg.variant);
+    let g = t.sample_affine_g(30, ood_bytes, lay.cols).map_err(|e| (e, VerifyStage::Opening, 0))?;
+    let kappa = t.scalar_f(31, boundary_bytes, false);
+    let alpha0 = t.scalar_g(32, &proof[lay.off_round0..lay.off_folded_root], false);
+    let alpha1 = t.scalar_g(33, &proof[lay.off_folded_root..lay.off_final], false);
+    let queries = t.queries(cfg, 34, &proof[lay.off_final..lay.off_openings])
+        .map_err(|e| (e, VerifyStage::Queries, 0))?;
+    let rho = t.scalar_f(35, &[], false);
+    let claim = batch_claim(cfg, &g, &values, ood_bytes, boundary, kappa)
+        .map_err(|e| (e, VerifyStage::Opening, 0))?;
+    let opening_state = t.state;
+
+    let geo = checked_geometry(cfg, &queries, &proof[lay.off_geometry..])
+        .map_err(|e| (e, VerifyStage::Geometry, 0))?;
+    let w = powers_f(rho, cfg.queries).map_err(|e| (e, VerifyStage::FirstFold, 0))?;
+    let openings = &proof[lay.off_openings..lay.off_nodes];
+    let proj = projected(&w, &geo).map_err(|e| (e, VerifyStage::FirstFold, 0))?;
+    let merged = joint_base_g(cfg, &lay, openings, &g, &proj.circle)
+        .map_err(|e| (e, VerifyStage::FirstFold, 0))?;
+    let fold = [alpha0, alpha1];
+    let (lhs1, rhs1, rhs2) = line_sums_and_cubic_g(&lay, openings, &queries, &geo, &w, &proj.line, fold, merged)
+        .map_err(|e| (e, VerifyStage::FirstFold, 0))?;
+    if lhs1 != rhs1 {
+        return Err((Error::Query, VerifyStage::FirstFold, 0));
+    }
+    let claim0 = finish_relation_round_g(&proof[lay.off_round0..lay.off_folded_root], alpha0, claim);
+    let claim1 = finish_relation_round_g(&proof[lay.off_round1..lay.off_final], alpha1, claim0);
+
+    let mut t = Transcript::resume(hash, opening_state);
+    let mut cb = [0u8; 2 * G_BYTES];
+    cb[..40].copy_from_slice(&claim1.to_le_bytes());
+    cb[40..].copy_from_slice(&rhs2.to_le_bytes());
+    let lambda = t.scalar_f(ROW_CLAIMS, &cb, false);
+    let mut r = filled(cfg.final_rounds(), F::ZERO).map_err(|e| (e, VerifyStage::FinalCertificate, 0))?;
+    let cert = &proof[lay.off_certificate..lay.off_geometry];
+    let current = final_rounds_g(&mut t, cert, claim1.add(rhs2.mul_f(lambda)), &mut r)
+        .map_err(|e| (e, VerifyStage::FinalCertificate, 0))?;
+    let (eq, digits) = equality_tables(&r).map_err(|e| (e, VerifyStage::FinalRelation, 0))?;
+    let f_at = final_message_at_g(&proof[lay.off_final..lay.off_openings], &eq);
+    let weights = PointWeights::new(cfg, z).map_err(|e| (e, VerifyStage::FinalRelation, 0))?;
+    let w_at = weights.at_table_g(cfg, zk, &alpha, fold, kappa, &r, &eq, &digits)
+        .map_err(|e| (e, VerifyStage::FinalRelation, 0))?;
+    let q_at = query_weight_mle_pairs(&geo, &r, &digits, &w);
+    let combined = w_at.add_f(q_at.mul(lambda));
+    if f_at.mul(combined) != current {
+        return Err((Error::Relation, VerifyStage::FinalRelation, 0));
+    }
+    let folded_root: [u8; 32] = proof[lay.off_folded_root..lay.off_round1].try_into().unwrap();
+    if let Err(e) = merged_merkle(cfg, &lay, proof, &queries, &roots, &folded_root, hash) {
+        let all_roots = [&roots[0], &roots[1], &folded_root];
+        let mut bad_tree = 0usize;
+        for tr in 0..3 {
+            if crate::merkle::walk_tree(cfg, &lay, proof, &queries, all_roots[tr], tr, hash).is_err() {
+                bad_tree = tr;
+                break;
+            }
+        }
+        return Err((e, VerifyStage::Merkle, bad_tree));
+    }
+    Ok(())
 }

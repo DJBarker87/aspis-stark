@@ -1,5 +1,5 @@
 //! The circuit-specific interfaces: constraint evaluation and (optionally) the
-//! zero-knowledge weight tables. See `INTERFACE.md`.
+//! mask and boundary weights. See `INTERFACE.md`.
 
 use crate::config::Config;
 use crate::error::EvalError;
@@ -36,7 +36,7 @@ pub trait ConstraintEvaluator {
     ) -> Result<F, EvalError>;
 }
 
-/// Zero-knowledge weight tables of the boundary (inactive-row) claim and of the mask
+/// Opening weights of the boundary (inactive-row) claim and of the mask
 /// point. Called only when `cfg.zk` is `Some`.
 pub trait ZkWeights {
     /// `m` is all zero on entry (the ZK weights are its first contribution).
@@ -51,7 +51,7 @@ pub trait ZkWeights {
     fn accumulate(&self, cfg: &Config, m: &mut [[F; 4]; 4], alpha: &[F], eq: &[F], k_mask: F);
 }
 
-/// The `ZkWeights` of a configuration without zero knowledge (never called).
+/// Zero weights for a disabled mask. With `zk = None` the core skips this call.
 pub struct NoZk;
 
 impl ZkWeights for NoZk {

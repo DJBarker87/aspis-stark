@@ -70,6 +70,35 @@ fn scalar(publics: &[u8], sr: u32) -> u32 {
     }
 }
 
+/// `LANES` (version 2): `d = sum_{t open} sr_t r_t`. The validator bounds
+/// the sum of the largest possible products by `2^64 - 1`, so the five
+/// accumulators are reduced once, at the end.
+#[inline(never)]
+fn lanes(publics: &[u8], regs: &mut [F], ins: &[u8]) {
+    let d = rd_u16(ins, 1) as usize;
+    let m = rd_u8(ins, 3) as usize;
+    let terms = &ins[4..4 + LANES_TERM_BYTES * m];
+    let (mut a0, mut a1, mut a2, mut a3, mut a4) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    for c in terms.chunks_exact(LANES_TERM_BYTES) {
+        let gate = c[6];
+        if gate != 0 {
+            let bit = rd_u32(publics, 4 * u16::from_le_bytes([c[7], c[8]]) as usize) == 1;
+            if bit != (gate == 1) {
+                continue;
+            }
+        }
+        let sr = u32::from_le_bytes([c[2], c[3], c[4], c[5]]);
+        let s = scalar(publics, sr) as u64;
+        let x = regs[u16::from_le_bytes([c[0], c[1]]) as usize].0;
+        a0 += x[0] as u64 * s;
+        a1 += x[1] as u64 * s;
+        a2 += x[2] as u64 * s;
+        a3 += x[3] as u64 * s;
+        a4 += x[4] as u64 * s;
+    }
+    regs[d] = reduce5(&[a0, a1, a2, a3, a4]);
+}
+
 #[inline(always)]
 fn pub_bit(publics: &[u8], p: u16) -> bool {
     rd_u32(publics, 4 * p as usize) == 1
@@ -491,6 +520,11 @@ pub fn run(air: &Air, publics: &[u8], claims: &[F], alpha: &[F], ch: &[F]) -> Re
                 regs[d] = selsum(air, &regs, set, hi, lo);
                 pc += 8;
             }
+            OP_LANES => {
+                let m = rd_u8(ins, 3) as usize;
+                lanes(publics, &mut regs, ins);
+                pc += 4 + LANES_TERM_BYTES * m;
+            }
             OP_DOTS => {
                 let m = rd_u8(ins, 3) as usize;
                 dots(air, publics, &mut regs, ins);
@@ -531,7 +565,7 @@ pub fn combine(air: &Air, outputs: &Outputs, alpha: &[F], ch: &[F]) -> F {
         acc = acc.add(outputs.sums[j]);
         j += 1;
     }
-    acc
+    if air.masked { acc.mul(F::ONE.sub(alpha[0])) } else { acc }
 }
 
 /// Evaluate a registered description on one set of inputs.

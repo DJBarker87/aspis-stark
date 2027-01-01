@@ -6,8 +6,17 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "Generic prover for the aspis-stark parametrised Circle STARK verifier"
 
+[features]
+default = []
+# Parallel `par_ranges` through rayon on wasm32 (needs atomics and shared memory).
+threads = ["dep:rayon"]
+
 [dependencies]
 aspis-stark = { path = "../aspis-stark" }
 solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31", "poseidon2"] }
 sha2 = "=0.10.9"
 aspis-stark-air = { path = "../aspis-stark-air", features = ["builder"] }
+rayon = { version = "1.10", optional = true }
+
+[dev-dependencies]
+aspis-stark-explain = { path = "../aspis-stark-explain" }

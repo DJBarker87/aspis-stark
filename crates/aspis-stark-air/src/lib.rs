@@ -3,8 +3,9 @@
 //!
 //! * [`validate`] checks a description at registration and returns its
 //!   static degree bound and CU ceiling.
-//! * [`register`] adds the registration rules of the proved scope (S1 to S7
-//!   and `config_ok128`, the Lean predicate `Config.ok128`).
+//! * [`register`] adds scope checks and the numeric `config_ok128` predicate.
+//!   The prefix extension needs a separate refinement to the Lean model.
+//! * `Air::weights()` selects the opening weights after validation.
 //! * [`view`] locates the sections of a registered description.
 //! * [`evaluate`] runs the constraint program on one set of inputs.
 //! * [`interface`] connects a description to the aspis-stark verifier core.
@@ -16,6 +17,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod air;
+pub mod ceiling;
 pub mod cu;
 pub mod eval;
 pub mod field;
@@ -35,5 +37,5 @@ pub use air::{view, Air, Error};
 pub use eval::{combine, evaluate, run, Outputs};
 pub use field::F;
 pub use interface::stark_config;
-pub use register::{config_ok128, register};
-pub use validate::{validate, Info};
+pub use register::{config_ok128, config_wf, register};
+pub use validate::{validate, validate_located, Info, Located};

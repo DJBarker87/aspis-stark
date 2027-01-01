@@ -12,7 +12,7 @@ builder = ["std"]
 std = []
 
 [dependencies]
-# The verifier core, for the shared registration predicate `ok128` only.
+# The verifier core: the registration predicate `ok128` and `Config` (for `stark_config`).
 aspis-stark = { path = "../aspis-stark" }
 solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31"] }
 

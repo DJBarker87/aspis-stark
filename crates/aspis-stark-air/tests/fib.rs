@@ -45,6 +45,9 @@ fn fib_air_uncounted() -> Desc {
         p.emit(c);
     }
     Desc {
+        version: 1,
+        masked: false,
+        runs: false,
         log_rows: N,
         n_base: 2,
         // The verifier core commits at least one C2 column; this one is unconstrained.
@@ -174,4 +177,13 @@ fn fib_rejects_bad_runtime_inputs() {
     assert!(evaluate(&air, &pub_bytes(&[1, 2, 3]), &claims[..5], &alpha, &ch).is_err());
     assert!(evaluate(&air, &pub_bytes(&[1, 2, 3]), &claims, &alpha[..n - 1], &ch).is_err());
     assert!(evaluate(&air, &pub_bytes(&[1, 2, 3]), &claims, &alpha, &ch[..n]).is_err());
+}
+
+/// `FLAG_RUNS` without a table is rejected (one encoding per AIR).
+#[test]
+fn fib_runs_flag_without_table() {
+    let mut d = fib_air();
+    d.version = 2;
+    d.runs = true;
+    assert_eq!(aspis_stark_air::validate(&aspis_stark_air::builder::encode(&d)).err(), Some(aspis_stark_air::Error::Reserved));
 }

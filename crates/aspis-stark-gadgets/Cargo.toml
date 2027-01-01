@@ -1,0 +1,15 @@
+[package]
+name = "aspis-stark-gadgets"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Gadget library for the aspis-stark circuit API: booleans, selection, zero tests, range checks, limbed amounts, Poseidon2-24 hashing and Merkle paths"
+
+[features]
+default = []
+threads = ["aspis-stark-circuit/threads"]
+
+[dependencies]
+aspis-stark-circuit = { path = "../aspis-stark-circuit" }
+solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31", "poseidon2"] }

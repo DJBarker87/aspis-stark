@@ -39,8 +39,6 @@ with the fifteen charges in transcript order:
 
 The query charge is compared with `H` by rewriting `25488 − 1 = 25487`; no binomial coefficient is evaluated. Statement class: definitions and arithmetic identities.
 
-`StarkGen.v2` is the configuration of the `lean436` V2 model, whose copy graph has 133 links (the original payment layout of `lean436/P6/Parameters.lean`). The current Rust verifier checks 139 links, the split-key layout of `nkmodel/Base.lean`. Every V2 corollary in this directory reproduces the 133-link model. The 139-link circuit is a separate instance, `StarkGen.nk`. Its proved copy charge (`copyCostNK`, degree 3346) is below the 133-link charge used here (degree 3724), so no V2 bound understates the current circuit. The derivation is under "Copy-link count" below.
-
 ## Layer 1. Masked sumcheck rounds and the terminal evaluation
 
 [Sumcheck.lean](StarkGen/Sumcheck.lean), model theorems, no hypotheses beyond those displayed.
@@ -323,7 +321,7 @@ V2 instantiation, [V2Transcript.lean](StarkGen/V2Transcript.lean). The V2 stage 
 
 ### Part 1: the parametric AIR interface
 
-[AIR-LEAN-INTERFACE.md](AIR-LEAN-INTERFACE.md) maps the AIR description format of the aspis-stark-air job and the verifier configuration onto the model and lists the static registration rules S1 to S7 under which the theorem applies, with the questions the format leaves open and the reading taken. `Config` now has a field `base` (base-field columns; V2: 27), and `Config.WF` a condition `shape : 4 ≤ n ∧ base + 2 ≤ cols` (V2: proved in `v2_wf` by `norm_num`).
+[AIR-LEAN-INTERFACE.md](AIR-LEAN-INTERFACE.md) maps the AIR description format of `aspis-stark-air` and the verifier configuration onto the model and lists the static registration rules S1 to S7 under which the theorem applies, with the questions the format leaves open and the reading taken. `Config` now has a field `base` (base-field columns; V2: 27), and `Config.WF` a condition `shape : 4 ≤ n ∧ base + 2 ≤ cols` (V2: proved in `v2_wf` by `norm_num`).
 
 [AirModel.lean](StarkGen/AirModel.lean) defines, for any configuration, the trace shape (`Row cfg = (Tail cfg × Fin 4) × Fin 4`, `Tail cfg = Fin (2^(n−4))`, `Col cfg = Fin cols`), `Geometry cfg I₂ B E K`, `Air cfg I₂ E K` (fields `terminal`, `weight`, `inactive`, `finalEval`, `queryWeight`, `rows : .. → Fin lanes → E`, `sums : .. → Fin helpers → E`, `maskTotal`, `link : (Fin base → Row → E) → Fin links → E[X]`), `Messages cfg I₂ B E K`, the received word and the affine batch, and a chain of `n` round polynomials for any `n`:
 
@@ -404,7 +402,7 @@ The translation lemmas are in V2IOPBridge.lean. `guarantee_v2_closed` and `false
 - *Added:* `wf : cfg.WF`, where V2 checks the same numeric facts by `decide`. `circle_injective` and `circle_member` also carry `cfg.d₁ < card (Line₁ I₂)`, because V2 fixes `Line₂ = Fin 524288`; `core` derives it from `b.size`, so it does not reach any composed theorem.
 - *Changed in form:* V2's `BCH25_Theorem_4_6 K`, `hf`, `hg` and `hm` become `p₀`, `p₁`, `p₂`, `len`, `ha`, `hb` and `hc`. At V2 all of them are discharged.
 - *Indexed by `Fin k`:* `Pins` and `EndpointLaw` quantify over `i : Fin k` with exponent `dO/2` (512 at V2), and `Accept.distinct` is pairwise over `Fin k`.
-- *Width:* `Relation` carries `width ≤ lanes`, and V2's 31 is reached by `castLE`.
+- *Width:* `Relation` carries `width` and an injection `lane : Fin width ↪ Fin lanes`; `RowLayout.rows` compares relation lane `j` with AIR lane `lane j`. V2's 31 lanes are `Fin.castLEEmb (31 ≤ 33)`, the first 31 AIR lanes.
 - *LogUp slots:* `CopyTests` takes `slots : LogUpSlots cfg` (two LogUp lanes and four helper-sum indices; at V2, lanes 31 and 32 and sums (0,1) and (2,3), named `slotsV2`).
 
 V2's `core`, `extract_solution`, `model_bound` and `inclusion` are not restated one by one at V2: V2's `model_bound` and `inclusion` are about V2's own `modelFailure` set, and moving them across would need an event-equivalence proof. They are used inside the two composed corollaries. `Prefixes.lean` is not ported, because the chain does not use it.
@@ -415,16 +413,6 @@ V2's `core`, `extract_solution`, `model_bound` and `inclusion` are not restated 
 - None of them is a refinement of the Rust verifier, and zero knowledge is out of scope.
 
 In AirModel.lean, local duplicates of `dot`, `boundary`, `fold`, `dual`, `channels` and `Basis`, which were identical to V2's, were replaced by `open V2.Sound.IOP (...)` so that V2's lemmas apply directly. `coef` became `cw`. No committed file other than `IOPRecon.lean` imports AirModel.
-
-## Enabled-links parameter
-
-An `enabledLinks ≤ links` field used only in the copy charge would replace the compare degree `links · dLink` by `enabledLinks · dLink`. The description can fix such a bound on its own. In the AIR format (aspis-stark-air `AIR-FORMAT.md`, copy entries `cond`/`cond_pub` and rule S5), every pair is either unconditional or gated by one literal of one bit-typed public input. So for any statement
-
-    enabled ≤ #unconditional + Σ_b max(#pairs gated on b = 1, #pairs gated on b = 0),
-
-and the validator can compute this in one pass over the copy table. The bound is exact when the public bits are free. For the payment table it gives 91 + max(7, 1) + 20 · max(1, 1) = 118, which is the count `enabledCountNK` proves in `nkmodel/Copy.lean`.
-
-The gain is immaterial. With `enabledLinks = 118` the generic copy degree falls from 3892 to 118 · 24 + 4 · 139 = 3388, moving the copy term from 2^-277.27 to 2^-277.67 (computed). The copy term sits about 144 bits below the query term in every configuration of the registration table, so `ErrorBound` changes by a relative 2^-147 or less. Adding the field would need a generic lemma bounding the enabled set by the computed count, plus a validator rule, in exchange for no visible change in bits. The registered path therefore keeps `links` in the copy charge. If the field is ever added, the validator should compute it from the gating structure, never take it from the registrant.
 
 ## Registration check for 128 bits
 

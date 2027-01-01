@@ -1,0 +1,32 @@
+[package]
+name = "aspis-stark-verifier"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "aspis-stark on-chain verifier: AIR registration into immutable accounts and one-transaction verification"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = ["custom-heap"]
+# The program supplies its own 256 KiB bump allocator (as the V2 verifier program does);
+# `solana_program::entrypoint!` then omits its default 32 KiB allocator.
+custom-heap = []
+custom-panic = []
+# Library use (instruction builders, layout constants, ceiling) without the entrypoint.
+no-entrypoint = []
+# Logs the bump-allocator high-water mark after VERIFY and REGISTER_AIR (measurement builds only).
+heap-report = []
+# Measurement build: registration does not enforce MAX_VERIFY_CEILING.
+calibrate = []
+
+[dependencies]
+aspis-stark = { path = "../../crates/aspis-stark" }
+aspis-stark-air = { path = "../../crates/aspis-stark-air" }
+# The SDK of the V2 verifier program (programs/r1-cost-probe) and of programs/aspis-verifier.
+solana-program = "=2.3.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

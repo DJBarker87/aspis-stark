@@ -1,54 +1,86 @@
 //! Coefficients of the static CU ceiling (section 7 of `AIR-FORMAT.md`).
 //!
 //! Each coefficient bounds the sBPF v3 cost of one instruction kind or one
-//! unit of a macro-instruction's work. They were set at least 1.1 times above
-//! the larger of the two measured costs (overflow checks off and on, Mollusk
-//! 0.17.1); the measurements are in `CU.md`.
+//! unit of a macro-instruction's work: the largest cost measured over both
+//! overflow-check settings and four input sets (two random, two with every
+//! limb and public value at `P - 1` and every bit 1 or 0), plus 3 per cent,
+//! rounded up (`tests/ceiling_bench.rs`, `bench/run.sh`). The measurements
+//! are in `CU.md`.
 
-use crate::air::TableView;
+use crate::air::{table_view, Air, TableView};
 use crate::format::*;
 
-pub const SETUP: u64 = 3_000;
-pub const ADD: u64 = 120;
-pub const MUL: u64 = 230;
-pub const SQR: u64 = 180;
-pub const MULC: u64 = 140;
-pub const FMA: u64 = 240;
-pub const PACK4: u64 = 180;
-pub const PMA: u64 = 390;
-pub const SUM_BASE: u64 = 100;
-pub const SUM_TERM: u64 = 90;
-pub const LINC_BASE: u64 = 120;
-pub const LINC_TERM: u64 = 190;
-pub const LOAD: u64 = 120;
+pub const SETUP: u64 = 5_950;
+pub const ADD: u64 = 100;
+pub const SUB: u64 = 105;
+pub const MUL: u64 = 205;
+pub const SQR: u64 = 125;
+pub const SQSUB: u64 = 160;
+pub const MULC: u64 = 85;
+pub const ADDC: u64 = 75;
+pub const MULP: u64 = 115;
+pub const FMA: u64 = 205;
+pub const PACK4: u64 = 145;
+pub const PMA: u64 = 315;
+pub const SUM_BASE: u64 = 70;
+pub const SUM_TERM: u64 = 76;
+/// `LINC`: per term with a constant scalar, and with a public scalar.
+pub const LINC_BASE: u64 = 75;
+pub const LINC_TERM: u64 = 118;
+pub const LINC_TERM_PUB: u64 = 159;
+pub const LDCOL: u64 = 55;
+/// `LDPUB` of a base or bit input, and of an extension input.
+pub const LDPUB: u64 = 95;
+pub const LDPUB_EXT: u64 = 250;
+pub const LDCH: u64 = 50;
+pub const LDK: u64 = 50;
+/// `LDCOLS`, `LDCHS`: one `sol_memcpy_` of `20 m` bytes, whose charge is
+/// `max(10, 20 m / 250)` CU, below `LOADS_TERM` per register.
 pub const LOADS_BASE: u64 = 80;
-pub const LOADS_TERM: u64 = 20;
-pub const SEL: u64 = 120;
-pub const EMIT: u64 = 60;
-pub const SELPROD_BASE: u64 = 120;
-pub const SELPROD_TERM: u64 = 200;
-pub const ROWSEL_BASE: u64 = 120;
-pub const ROWSEL_TERM: u64 = 200;
+pub const LOADS_TERM: u64 = 1;
+pub const SEL: u64 = 95;
+/// `EMIT` and `EMITSUM`, each with its share of the final combination.
+pub const EMIT: u64 = 200;
+pub const EMITSUM: u64 = 90;
+pub const SELPROD_BASE: u64 = 195;
+pub const SELPROD_TERM: u64 = 177;
+pub const ROWSEL_BASE: u64 = 0;
+pub const ROWSEL_TERM: u64 = 190;
 pub const SELSUM_BASE: u64 = 330;
-pub const SELSUM_GROUP: u64 = 550;
-pub const SELSUM_ITEM: u64 = 66;
-pub const DOTS_BASE: u64 = 600;
-pub const DOTS_TERM: u64 = 100;
-pub const DOTS_TERM_K: u64 = 60;
+pub const SELSUM_GROUP: u64 = 450;
+pub const SELSUM_ITEM: u64 = 68;
+/// `DOTS`: an open term costs `DOTS_TERM + DOTS_TERM_K k`, a closed gated
+/// term `DOTS_SKIP`.
+pub const DOTS_BASE: u64 = 145;
+pub const DOTS_TERM: u64 = 230;
+pub const DOTS_TERM_K: u64 = 94;
+pub const DOTS_SKIP: u64 = 113;
 /// Per output of `DOTS` (`k` block outputs).
-pub const DOTS_OUT: u64 = 450;
-pub const POS2: u64 = 125_000;
-pub const LOGUP_BASE: u64 = 3_000;
-pub const LOGUP_WINDOW: u64 = 300;
-pub const LOGUP_WINDOW_LANE: u64 = 130;
-pub const LOGUP_ENTRY: u64 = 90;
-pub const LOGUP_GROUP: u64 = 500;
-pub const LOGUP_GROUP_WINDOW: u64 = 250;
-pub const LOGUP_SIDE_WINDOW: u64 = 250;
-pub const LOGUP_SIDE: u64 = 2_500;
-pub const EMIT_COMBINE: u64 = 190;
-pub const EQ_TERM: u64 = 400;
-pub const SUM_COMBINE: u64 = 60;
+pub const DOTS_OUT: u64 = 23;
+/// `LANES` (version 2): an ungated term with a constant or a public scalar;
+/// a gated term costs `LANES_SKIP` closed and `LANES_GATED` open.
+pub const LANES_BASE: u64 = 105;
+pub const LANES_TERM: u64 = 86;
+pub const LANES_TERM_PUB: u64 = 120;
+pub const LANES_SKIP: u64 = 57;
+pub const LANES_GATED: u64 = 169;
+pub const POS2: u64 = 92_225;
+/// `LOGUP`, per challenge triple (both versions).
+pub const LOGUP_WINDOW: u64 = 120;
+pub const LOGUP_WINDOW_LANE: u64 = 52;
+pub const LOGUP_LAMBDA: u64 = 64 * 70;
+pub const LOGUP_SIDE_WINDOW: u64 = 100;
+pub const LOGUP_SIDE_K: u64 = 360;
+/// `LOGUP` over a version-1 table.
+pub const LOGUP_BASE: u64 = 1_800;
+pub const LOGUP_ENTRY: u64 = 60;
+pub const LOGUP_GROUP: u64 = 320;
+pub const LOGUP_GROUP_WINDOW: u64 = 160;
+pub const LOGUP_SIDE: u64 = 1_650;
+pub const EQ_TERM: u64 = 355;
+/// The prefix gate `1 - x[0]` of a masked description (one F subtraction and
+/// multiplication; the figure of the masking work, not yet re-measured).
+pub const MASK_GATE: u64 = 500;
 pub const PUB_SMALL: u64 = 20;
 pub const PUB_EXT_CU: u64 = 40;
 
@@ -85,6 +117,9 @@ pub fn logup(b: &[u8], t: &TableView, k: u64) -> u64 {
         }
         w += 1;
     }
+    if t.runs {
+        return logup_runs(b, t, k, nw, lanes);
+    }
     // Groups: count (side, lo) changes.
     let mut groups = 0u64;
     let mut prev = u32::MAX;
@@ -100,9 +135,187 @@ pub fn logup(b: &[u8], t: &TableView, k: u64) -> u64 {
     }
     let sides = (t.n_p + t.n_c) as u64;
     LOGUP_BASE
-        + k * (LOGUP_WINDOW * nw + LOGUP_WINDOW_LANE * lanes + 64 * 160)
+        + logup_k(k, nw, lanes, sides)
         + LOGUP_ENTRY * t.n_entries as u64
         + groups * (LOGUP_GROUP + LOGUP_GROUP_WINDOW * nw)
-        + sides * (LOGUP_SIDE + k * LOGUP_SIDE_WINDOW * nw)
-        + k * sides * 900
+        + sides * LOGUP_SIDE
+}
+
+/// The per-challenge part of `LOGUP`: window values and the side products.
+fn logup_k(k: u64, nw: u64, lanes: u64, sides: u64) -> u64 {
+    k * (LOGUP_WINDOW * nw + LOGUP_WINDOW_LANE * lanes + LOGUP_LAMBDA + sides * (LOGUP_SIDE_WINDOW * nw + LOGUP_SIDE_K))
+}
+
+/// `LOGUP` over a version-2 table (run encoding).
+pub const LOGUP2_BASE: u64 = 3_750;
+pub const LOGUP2_ENTRY: u64 = 75;
+pub const LOGUP2_RUN: u64 = 100;
+pub const LOGUP2_GROUP_WINDOW: u64 = 500;
+pub const LOGUP2_GROUP: u64 = 750;
+pub const LOGUP2_SIDE: u64 = 1_875;
+
+fn logup_runs(b: &[u8], t: &TableView, k: u64, nw: u64, lanes: u64) -> u64 {
+    let mut groups = 0u64;
+    let mut group_windows = 0u64;
+    let mut prev_g = u32::MAX;
+    let mut prev_gw = u32::MAX;
+    let mut p = t.entries_at;
+    let mut r = 0usize;
+    while r < t.n_runs as usize {
+        let g = ((rd_u8(b, p) as u32) << 8) | rd_u8(b, p + 1) as u32;
+        let gw = (g << 8) | rd_u8(b, p + 2) as u32;
+        if g != prev_g {
+            groups += 1;
+            prev_g = g;
+        }
+        if gw != prev_gw {
+            group_windows += 1;
+            prev_gw = gw;
+        }
+        p += RUN_BYTES + RUN_ENTRY_BYTES * rd_u16(b, p + 6) as usize;
+        r += 1;
+    }
+    let sides = (t.n_p + t.n_c) as u64;
+    LOGUP2_BASE
+        + logup_k(k, nw, lanes, sides)
+        + LOGUP2_ENTRY * t.n_entries as u64
+        + LOGUP2_RUN * t.n_runs as u64
+        + LOGUP2_GROUP_WINDOW * group_windows
+        + LOGUP2_GROUP * groups
+        + sides * LOGUP2_SIDE
+}
+
+/// Ceiling of one instruction of a description that passed rules 1 to 10,
+/// with every gated term open: `ins` starts at the instruction's opcode.
+pub fn instruction(air: &Air, ins: &[u8]) -> u64 {
+    let mut extra = 0u64;
+    let base = instruction_parts(air, ins, &mut |_, _, e| extra += e);
+    base + extra
+}
+
+/// Ceiling of one instruction with every gated term closed; for each gated
+/// term, `gated(public, gate, extra)` receives the further cost when the
+/// term is open (gate 1: open when the bit is 1; gate 2: when it is 0).
+pub fn instruction_parts(air: &Air, ins: &[u8], gated: &mut dyn FnMut(u16, u8, u64)) -> u64 {
+    let b = air.bytes;
+    let n = air.log_rows as u64;
+    match ins[0] {
+        OP_ADD => ADD,
+        OP_SUB => SUB,
+        OP_MUL => MUL,
+        OP_SQR => SQR,
+        OP_SQSUB => SQSUB,
+        OP_MULC => MULC,
+        OP_ADDC => ADDC,
+        OP_MULP => MULP,
+        OP_FMA => FMA,
+        OP_PACK4 => PACK4,
+        OP_PMA => PMA,
+        OP_SUM => SUM_BASE + SUM_TERM * rd_u8(ins, 3) as u64,
+        OP_LINC => {
+            let m = rd_u8(ins, 3) as usize;
+            let mut c = LINC_BASE;
+            let mut t = 0usize;
+            while t < m {
+                c += if rd_u32(ins, 6 + LINC_TERM_BYTES * t) >= PUB_REF { LINC_TERM_PUB } else { LINC_TERM };
+                t += 1;
+            }
+            c
+        }
+        OP_LDCOL => LDCOL,
+        OP_LDPUB => {
+            if (rd_u16(ins, 3) as u32) < air.n_small {
+                LDPUB
+            } else {
+                LDPUB_EXT
+            }
+        }
+        OP_LDCH => LDCH,
+        OP_LDK => LDK,
+        OP_LDCOLS | OP_LDCHS => LOADS_BASE + LOADS_TERM * rd_u16(ins, 5) as u64,
+        OP_SEL => SEL,
+        OP_EMIT => EMIT,
+        OP_EMITSUM => EMITSUM,
+        OP_SELPROD => SELPROD_BASE + SELPROD_TERM * (1u64 << rd_u8(ins, 4)),
+        OP_ROWSEL => ROWSEL_BASE + ROWSEL_TERM * n,
+        OP_SELSUM => selsum(b, air.set_at[rd_u8(ins, 3) as usize]),
+        OP_DOTS => {
+            let (m, k) = (rd_u8(ins, 3) as usize, rd_u8(ins, 4) as u64);
+            let open = DOTS_TERM + DOTS_TERM_K * k;
+            let mut c = DOTS_BASE + DOTS_OUT * k;
+            let mut t = 0usize;
+            while t < m {
+                let at = 6 + DOTS_TERM_BYTES * t;
+                let gate = rd_u8(ins, at + 6);
+                if gate == 0 {
+                    c += open;
+                } else {
+                    c += DOTS_SKIP;
+                    gated(rd_u16(ins, at + 7), gate, open - DOTS_SKIP);
+                }
+                t += 1;
+            }
+            c
+        }
+        OP_LANES => {
+            let m = rd_u8(ins, 3) as usize;
+            let mut c = LANES_BASE;
+            let mut t = 0usize;
+            while t < m {
+                let at = 4 + LANES_TERM_BYTES * t;
+                let gate = rd_u8(ins, at + 6);
+                if gate == 0 {
+                    c += if rd_u32(ins, at + 2) >= PUB_REF { LANES_TERM_PUB } else { LANES_TERM };
+                } else {
+                    c += LANES_SKIP;
+                    gated(rd_u16(ins, at + 7), gate, LANES_GATED - LANES_SKIP);
+                }
+                t += 1;
+            }
+            c
+        }
+        OP_POS2 => POS2,
+        OP_LOGUP => match table_view(b, air.table_at[rd_u8(ins, 3) as usize]) {
+            Ok(t) => logup(b, &t, rd_u8(ins, 4) as u64),
+            Err(_) => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Setup and epilogue of one evaluation: the fixed term, the public-input
+/// decoding and the `eq` weight over `log_rows` coordinates (the combination
+/// of the emitted values is charged to `EMIT` and `EMITSUM`).
+pub fn epilogue(air: &Air) -> u64 {
+    SETUP + EQ_TERM * air.log_rows as u64 + publics(air.n_small as u64, (air.n_pub - air.n_small) as u64) + if air.masked { MASK_GATE } else { 0 }
+}
+
+/// The gate ledger of [`instruction_parts`]: per bit input, the open-term
+/// costs when the bit is 1 and when it is 0. The ceiling charges, for each
+/// bit, the larger of the two, which is the cost of the costlier assignment
+/// of that bit.
+pub fn gated_worst(ledger: &[[u64; 2]]) -> u64 {
+    let mut s = 0u64;
+    let mut i = 0usize;
+    while i < ledger.len() {
+        s += if ledger[i][0] > ledger[i][1] { ledger[i][0] } else { ledger[i][1] };
+        i += 1;
+    }
+    s
+}
+
+/// Ceiling of instruction number `index` (from 0) of a valid description, or
+/// `None` past the end of the program.
+pub fn instruction_cost(air: &Air, index: u32) -> Option<u64> {
+    let code = &air.bytes[air.code_at..air.code_end];
+    let mut pc = 0usize;
+    let mut i = 0u32;
+    while pc < code.len() {
+        if i == index {
+            return Some(instruction(air, &code[pc..]));
+        }
+        pc += crate::air::instr_len(&code[pc..])?;
+        i += 1;
+    }
+    None
 }

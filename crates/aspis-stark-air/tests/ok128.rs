@@ -129,3 +129,20 @@ fn reference_configurations() {
     // An exponent beyond the integer width rejects.
     assert!(!ok(&derive(&Params { queries: 1000, ..params(10, 13, 21, 133) }).unwrap()));
 }
+
+/// `Config.WF` requires `6 <= dF` and `f = n - 4`: every derived configuration
+/// has them, and `config_wf` rejects a configuration without either.
+#[test]
+fn wf_final_fold_conditions() {
+    for n in [8u32, 10, 16, 20] {
+        let c = derive(&params(n, 13, 21, 27)).unwrap();
+        assert_eq!((c.d_f, c.f), (6, n as u128 - 4));
+        assert!(aspis_stark_air::config_wf(&c));
+        let mut bad = derive(&params(n, 13, 21, 27)).unwrap();
+        bad.d_f = 5;
+        assert!(wf(&bad) && !aspis_stark_air::config_wf(&bad));
+        let mut bad = derive(&params(n, 13, 21, 27)).unwrap();
+        bad.f = n as u128 - 3;
+        assert!(wf(&bad) && !aspis_stark_air::config_wf(&bad));
+    }
+}

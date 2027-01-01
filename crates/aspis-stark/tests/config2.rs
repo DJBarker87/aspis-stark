@@ -1,5 +1,5 @@
 //! Configuration 2: a small shape unrelated to the payment (256 rows, 5 base columns,
-//! one C2 column, two opening points, no zero knowledge, rate 2^-8, 7 queries, 2 OOD
+//! one C2 column, two opening points, no mask slots, rate 2^-8, 7 queries, 2 OOD
 //! points) with a trivial evaluator.
 //!
 //! Without a generic prover, the accepted proof here is the proof of the all-zero trace:

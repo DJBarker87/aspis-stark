@@ -7,7 +7,8 @@ The counterparts of `Sound/Extraction.lean` and of the `Generic` section of
 `Sound/Guarantee.lean`. The extractor keeps the first `d₁ + 1` successful
 first-line positions of a scan (V2: 256 = 255 + 1), interpolates each base
 column in the first line basis and checks the relation. The relation has
-`width ≤ lanes` row lanes (V2: 31 of 33), read through `Fin.castLE`.
+`width` row lanes, read through an injection `lane : Fin width ↪ Fin lanes`
+into the AIR lanes (V2: the first 31 of 33, `Fin.castLEEmb`).
 
 Statement classes: `extract`, `checked`, `read_trace`, `extract_solution`,
 `extraction`, `inclusion`, `no_witness` are model theorems about one tape;
@@ -121,10 +122,10 @@ theorem read_trace (wf : cfg.WF) (C : Codes cfg D) {v} (s : Solution cfg D A m T
 
 /-- Statement-dependent equations on unpermuted trace columns: `width` row
 lanes (V2: seven permutation and 24 payment constraints, `width = 31`) and
-the copy differences. -/
+the copy differences. Relation lane `j` is AIR lane `lane j`. -/
 structure Relation (B E : Type) [Field E] where
   width : ℕ
-  le : width ≤ cfg.lanes
+  lane : Fin width ↪ Fin cfg.lanes
   lanes : Witness cfg B → Row cfg → Fin width → E
   copies : Witness cfg B → Fin cfg.links → E[X]
 
@@ -132,12 +133,12 @@ variable (R : Relation cfg B E)
 
 def Valid (a : Witness cfg B) := (∀ i j, R.lanes a i j = 0) ∧ ∀ i, R.copies a i = 0
 
-/-- The public row functions agree with the first `width` lanes independently
+/-- The public row functions agree with the relation lanes independently
 of helper and mask data. Copy differences depend on the base trace alone. -/
 structure RowLayout : Prop where
   rows : ∀ z (t : Trace cfg E) (a : Witness cfg B),
     (∀ j i, baseOf cfg t j i = D.b (a j i)) →
-    ∀ i j, R.lanes (unpermute cfg perm a) i j = A.rows z t (perm i) (Fin.castLE R.le j)
+    ∀ i j, R.lanes (unpermute cfg perm a) i j = A.rows z t (perm i) (R.lane j)
   copies : ∀ a, R.copies (unpermute cfg perm a) = A.link (liftTrace cfg D a)
 
 def extract : Option (Witness cfg B) :=

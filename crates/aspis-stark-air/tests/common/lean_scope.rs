@@ -59,6 +59,8 @@ pub fn reads(d: &Desc, ins: &Instr) -> Vec<usize> {
             r
         }
         Instr::Dots { t, .. } => t.iter().map(|q| q.src as usize).collect(),
+        // Version 2 (the appendix of AIR-LEAN-INTERFACE.md).
+        Instr::Lanes { t, .. } => t.iter().map(|q| q.r as usize).collect(),
         Instr::Pos2 { z, s, x, u, blk, loc, .. } => {
             let mut r = block(*z, 24);
             r.extend(block(*s, 24));
@@ -111,7 +113,8 @@ pub fn writes(ins: &Instr) -> Vec<usize> {
         | Instr::MulP { d, .. }
         | Instr::Sel { d, .. }
         | Instr::RowSel { d, .. }
-        | Instr::SelSum { d, .. } => vec![*d as usize],
+        | Instr::SelSum { d, .. }
+        | Instr::Lanes { d, .. } => vec![*d as usize],
     }
 }
 
@@ -374,6 +377,7 @@ pub fn s11(d: &Desc) -> bool {
                 vec![dadd(&bd(&deg, *hi, 1 << (n - nl)), &bd(&deg, *lo, 1 << nl))]
             }
             Instr::Dots { t, .. } => vec![dmax_l(n, &t.iter().map(|q| deg[q.src as usize].clone()).collect::<Vec<_>>())],
+            Instr::Lanes { t, .. } => vec![dmax_l(n, &t.iter().map(|q| deg[q.r as usize].clone()).collect::<Vec<_>>())],
             Instr::Pos2 { z, s, x, u, blk, loc, rate, .. } => {
                 let xr = if *rate == 0 { dz(n) } else { bd(&deg, *x, *rate as usize) };
                 let us: Vec<Deg> = (0..3).map(|i| deg[(*u + i) as usize].clone()).collect();
@@ -456,6 +460,11 @@ fn reg_fields(ins: &mut Instr) -> Vec<&mut u16> {
         Instr::Dots { d, t, .. } => {
             let mut o: Vec<&mut u16> = vec![d];
             o.extend(t.iter_mut().map(|q| &mut q.src));
+            o
+        }
+        Instr::Lanes { d, t } => {
+            let mut o: Vec<&mut u16> = vec![d];
+            o.extend(t.iter_mut().map(|q| &mut q.r));
             o
         }
         Instr::Pos2 { d, z, s, x, u, blk, loc, .. } => vec![d, z, s, x, u, blk, loc],

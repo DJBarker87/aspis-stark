@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 //! Shared test circuits: a hand-written two-column Fibonacci evaluator (used before the
-//! bytecode AIR is available) and a null zero-knowledge layout.
+//! bytecode AIR is available) and a null mask layout.
 
 use aspis_stark::{Config, ConstraintEvaluator, EvalError, RowOffset, ZkLayout};
 use aspis_stark_prover::F;
@@ -87,7 +87,7 @@ impl ConstraintEvaluator for FibEval {
     }
 }
 
-/// Zero knowledge switched on with an identically zero mask: exercises the ZK code path of
+/// Mask slots enabled with an identically zero mask: exercises the ZK code path of
 /// the verifier (mask-sum row, boundary claim, mask claim set) without hiding anything.
 #[allow(unused_imports)]
 pub use aspis_stark_prover::demo::ZeroMask as NullZk;

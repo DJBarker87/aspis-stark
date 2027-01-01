@@ -4,8 +4,20 @@ members = [
     "crates/aspis-stark",
     "crates/aspis-stark-air",
     "crates/aspis-stark-prover",
+    "crates/aspis-stark-explain",
+    "crates/aspis-stark-circuit",
+    "crates/aspis-stark-gadgets",
+    "crates/aspis-stark-p3",
+    "crates/aspis-stark-cpi",
+    "crates/aspis-stark-client",
+    "programs/aspis-stark-verifier",
+    "programs/aspis-stark-example-caller",
 ]
+# The browser prover builds for wasm32 with its own lockfile and profile.
+exclude = ["crates/aspis-stark-wasm"]
 
+# Native builds (tests, prover). The sBPF program builds set their own profile
+# in programs/aspis-stark-verifier/build-sbf.sh.
 [profile.release]
 opt-level = 3
 overflow-checks = true
