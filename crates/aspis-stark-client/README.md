@@ -65,3 +65,5 @@ STARK_ELF_DIR=/path/to/elfs cargo test \
 ```
 
 It covers Fibonacci at `n = 10` and `n = 12`, Poseidon2 chain at `n = 10`, multi-instruction registration (> 10,176 bytes), idempotent registration, resumed upload after mid-way RPC outage, dropped-transaction resend, corrupted-chunk detection and single-chunk repair, wrong public input / wrong AIR / unregistered AIR rejections, direct `verify_instruction` execution, and the 1,232-byte transaction packet limit.
+
+`examples/litesvm_rpc.rs` exposes the same Agave 4.2.1 LiteSVM 0.16.0 runtime over local HTTP JSON-RPC (`STARK_ELF_DIR=/path/to/elfs cargo run --release -p aspis-stark-client --example litesvm_rpc -- 127.0.0.1:8899`) for Node.js and browser integration tests against sBPF v3 ELFs.

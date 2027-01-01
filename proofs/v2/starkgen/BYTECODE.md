@@ -1,6 +1,6 @@
 # Bytecode AIR descriptions in the parametric model
 
-This file is the record of the first pass: the findings F1 to F4 and how the registration rules S8 to S11 were derived from them. The premises it lists in section 4 have since been proved. The current theorem statements are in `StarkGen/Bytecode/NOTES.md`.
+> This file is the first-pass record: findings F1 to F4 and the derivation of registration rules S8 to S11. The premises listed in section 4 have since been proved; the current theorem statements are in [`StarkGen/Bytecode/NOTES.md`](StarkGen/Bytecode/NOTES.md).
 
 This file records the census of the per-AIR premises of the parametric soundness theorem (`StarkGen.IOP.guarantee` and its closed and `ok128` forms), the registration rules those premises need, and the Lean semantics of the AIR description format of `crates/aspis-stark-air/AIR-FORMAT.md` under `StarkGen/Bytecode/`. Paths are relative to `proofs/v2` unless stated otherwise; `lean436/...` is the V2 soundness library and `starkgen/...` this project.
 

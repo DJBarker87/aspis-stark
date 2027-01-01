@@ -8,16 +8,20 @@ Every gadget is a plain Rust function that accepts `&mut Circuit`, an instance n
 
 Each template in `src/templates/` compiles from a small config struct to a registered circuit bundled with a typed witness builder, a typed public-input struct, a `CostReport`, and `prove` / `verify` helpers, so a developer configures it without writing constraints. All four templates use distinct nonzero M31 domain separators: `DOMAIN_LEAF = 0x4d4c4541`, `DOMAIN_NODE = 0x4d4e4f44`, `DOMAIN_NULLIFIER = 0x4e554c4c`, `DOMAIN_COMMITMENT = 0x434f4d4d`, and `DOMAIN_PREIMAGE = 0x50524549`.
 
-Measured at default configuration in release mode (registration requires verify ceiling at most `1,390,000 CU`):
+Each template config includes `masked: bool` (default `true`, enabling version-2 `FLAG_PREFIX` witness masking at 1,024 rows with two reserved unread C2 columns). Measured in release mode with LiteSVM 0.16.0 / Agave 4.2.1 on the production sBPF v3 verifier ELF (registration requires static verify ceiling at most `1,390,000 CU`):
 
-| Template | Default config | Rows | Columns (circuit / committed) | Interp ceiling (CU, static) | Verify ceiling (CU, static) | Proof bytes | Staging txs (960 B) | Proving s (measured) | Example (lines) |
-|---|---|---:|---|---:|---:|---:|---:|---:|---|
-| `allowlist` | `depth = 20, secret_len = 10` | 1,024 | 27 / 29 | 215,160 | 938,123 | 59,664 | 63 | 4.40 s | `examples/template_allowlist.rs` (24) |
-| `claim` | `depth = 20, secret_len = 10, app_id = 1, bound_len = 9` | 1,024 | 27 / 30 | 260,890 | 1,005,494 | 61,284 | 64 | 5.27 s | `examples/template_claim.rs` (31) |
-| `preimage` | `len = 10` | 256 | 27 / 29 | 148,140 | 767,348 | 51,836 | 54 | 2.40 s | `examples/template_preimage.rs` (20) |
-| `range_check` | `bits = 30, blinding_len = 10` | 256 | 36 / 38 | 194,250 | 875,894 | 55,148 | 58 | 2.81 s | `examples/template_range_check.rs` (27) |
+| Template | Mode | Config | Rows | Committed cols | Verify ceiling (CU, static) | Proof (B) | Staging txs (create + 960 B writes) | Prove (s) | Register CU (LiteSVM) | Verify CU (LiteSVM CPI / verifier) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `allowlist` | unmasked | `depth = 20, secret_len = 10` | 1,024 | 29 | 895,309 | 59,664 | 64 (63 writes) | 3.98 | 315,538 | 833,670 / 830,247 |
+| `allowlist` | **masked (default)** | `depth = 20, secret_len = 10` | 1,024 | 30 | 1,087,201 | 61,284 | 65 (64 writes) | 4.30 | 315,589 | 940,326 / 936,896 |
+| `claim` | unmasked | `depth = 20, secret_len = 10, app_id = 1, bound_len = 9` | 1,024 | 30 | 941,421 | 61,284 | 65 (64 writes) | 4.30 | 375,238 | 880,909 / 877,440 |
+| `claim` | **masked (default)** | `depth = 20, secret_len = 10, app_id = 1, bound_len = 9` | 1,024 | 32 | 1,156,038 | 64,524 | 69 (68 writes) | 5.08 | 379,105 | 1,011,508 / 1,008,025 |
+| `preimage` | unmasked | `len = 10` | 256 | 29 | 733,440 | 51,836 | 55 (54 writes) | 1.84 | 149,524 | 687,970 / 684,586 |
+| `preimage` | **masked (default)** | `len = 10` | 1,024 | 30 | 1,030,090 | 61,284 | 65 (64 writes) | 3.66 | 160,412 | 894,437 / 891,015 |
+| `range_check` | unmasked | `bits = 30, blinding_len = 10` | 256 | 38 | 831,052 | 55,148 | 59 (58 writes) | 2.10 | 273,842 | 774,628 / 771,219 |
+| `range_check` | **masked (default)** | `bits = 30, blinding_len = 10` | 1,024 | 39 | 1,139,085 | 64,920 | 69 (68 writes) | 4.57 | 282,429 | 997,200 / 993,752 |
 
-All four default configurations fit within one Solana transaction (`verify_ceiling <= 1,390,000 CU`). Statements established by a verified proof:
+All eight rows (unmasked and masked default configurations) fit within one Solana transaction (`verify_ceiling <= 1,390,000 CU`). Statements established by a verified proof:
 
 * `allowlist`: knowledge of `secret` (`secret_len` M31 elements) and a depth-`depth` Merkle path whose leaf `hash(DOMAIN_LEAF, secret)` hashes with `compress(DOMAIN_NODE, ..)` to public `root`.
 * `claim`: the `allowlist` statement for `secret` and public `root`, plus `public.nullifier == hash(DOMAIN_NULLIFIER, secret || [app_id])` for the same `secret`, with optional `public.bound` (`bound_len` M31 elements, e.g., a 32-byte recipient address encoded via `encode_bytes32`) hashed into the Fiat-Shamir transcript seed.
@@ -80,4 +84,4 @@ Run any example with `cargo run --release --example <name>`:
 
 ## Payment sufficiency test
 
-See [`PAYMENT-FROM-GADGETS.md`](PAYMENT-FROM-GADGETS.md) for the component-by-component reconstruction of the Aspis V2 payment statement (`crates/aspis-stark-gadgets-payment-tests`), its optimization progression from `2,116,270 CU` to `1,363,701 CU` (below the `1,390,000 CU` registration cap), and its comparison against `payment_air()`.
+See [`PAYMENT-FROM-GADGETS.md`](PAYMENT-FROM-GADGETS.md) for the component-by-component reconstruction of the Aspis V2 payment statement (`crates/aspis-stark-gadgets-payment-tests`). With version-2 `LANES` and `FLAG_RUNS` enabled in `aspis-stark-circuit`, the gadget-built payment circuit compiles to 1,024 rows, 40 committed columns, static verify ceiling `1,214,627 CU` (below the `1,390,000 CU` registration cap), 65,324-byte proof, and measures `832,981 CU` register / `1,110,347 CU` CPI verify (`1,106,087 CU` verifier) in LiteSVM.

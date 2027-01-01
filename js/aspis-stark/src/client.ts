@@ -122,9 +122,9 @@ function registerInstructionCount(descLen: number): number {
   return Math.ceil((AIR_HEADER_BYTES + descLen) / GROWTH_PER_INSTRUCTION);
 }
 
-function chunkSlice(bytes: Uint8Array, index: number): Uint8Array {
-  const start = index * CHUNK_BYTES;
-  const end = Math.min(start + CHUNK_BYTES, bytes.length);
+function chunkSlice(bytes: Uint8Array, index: number, chunkBytes = CHUNK_BYTES): Uint8Array {
+  const start = index * chunkBytes;
+  const end = Math.min(start + chunkBytes, bytes.length);
   return bytes.subarray(start, end);
 }
 
@@ -135,13 +135,17 @@ function isAllZero(bytes: Uint8Array): boolean {
   return true;
 }
 
-function findDifferingChunks(expected: Uint8Array, actual: Uint8Array): { chunks: number[]; firstOffset?: number } {
-  const totalChunks = Math.ceil(expected.length / CHUNK_BYTES);
+function findDifferingChunks(
+  expected: Uint8Array,
+  actual: Uint8Array,
+  chunkBytes = CHUNK_BYTES,
+): { chunks: number[]; firstOffset?: number } {
+  const totalChunks = Math.ceil(expected.length / chunkBytes);
   const chunks: number[] = [];
   let firstOffset: number | undefined;
   for (let i = 0; i < totalChunks; i++) {
-    const start = i * CHUNK_BYTES;
-    const end = Math.min(start + CHUNK_BYTES, expected.length);
+    const start = i * chunkBytes;
+    const end = Math.min(start + chunkBytes, expected.length);
     for (let pos = start; pos < end; pos++) {
       if (actual[pos] !== expected[pos]) {
         chunks.push(i);
@@ -1421,7 +1425,9 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       const publicHashHex = toHex(publicHash);
       const proofSeed = options.resume?.seed ?? seedInfo.seed;
       const proofSha256Hex = toHex(seedInfo.digest);
-      const totalChunks = Math.ceil(proof.length / CHUNK_BYTES);
+      const writeChunkBytes =
+        !isSessionMode && feeSponsor && feeSponsor.address !== userAddress ? 864 : CHUNK_BYTES;
+      const totalChunks = Math.ceil(proof.length / writeChunkBytes);
 
       // 2b. Set up ephemeral session key (in session mode) or use user wallet directly (wallet-batch mode).
       const sessionStore: SessionStore = options.sessionStore ?? defaultSessionStore;
@@ -1504,7 +1510,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
               `Staging account ${proofAccount} is already in use with unexpected owner or size.`,
             );
           }
-          missingChunks = findDifferingChunks(proof, existingProofAcc.data).chunks;
+          missingChunks = findDifferingChunks(proof, existingProofAcc.data, writeChunkBytes).chunks;
           const missingLookup = new Set(missingChunks);
           for (let i = 0; i < totalChunks; i++) {
             if (!missingLookup.has(i)) confirmedSet.add(i);
@@ -1513,7 +1519,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           // Fresh Solana accounts are zero-initialized, so all-zero padding chunks need no WRITE tx.
           missingChunks = [];
           for (let i = 0; i < totalChunks; i++) {
-            if (isAllZero(chunkSlice(proof, i))) {
+            if (isAllZero(chunkSlice(proof, i, writeChunkBytes))) {
               confirmedSet.add(i);
             } else {
               missingChunks.push(i);
@@ -1557,11 +1563,11 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           if (!existingPub) {
             needCreatePub = true;
             missingPubChunks = Array.from(
-              { length: Math.ceil(options.publicInputs.length / CHUNK_BYTES) },
+              { length: Math.ceil(options.publicInputs.length / writeChunkBytes) },
               (_, i) => i,
             );
           } else if (existingPub.owner === programs.upload && existingPub.data.length === options.publicInputs.length) {
-            missingPubChunks = findDifferingChunks(options.publicInputs, existingPub.data).chunks;
+            missingPubChunks = findDifferingChunks(options.publicInputs, existingPub.data, writeChunkBytes).chunks;
           } else {
             throw new UploadError(
               'STAGING_ACCOUNT_IN_USE',
@@ -1849,8 +1855,8 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
                   pubStageAccount,
                   payer,
                   pubStageSeed,
-                  ci * CHUNK_BYTES,
-                  chunkSlice(options.publicInputs, ci),
+                  ci * writeChunkBytes,
+                  chunkSlice(options.publicInputs, ci, writeChunkBytes),
                 ),
                 label: `public-input write chunk ${ci}`,
               }),
@@ -1865,7 +1871,13 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
             buildUnsignedTransaction({
               feePayer: txFeePayer,
               lifetime,
-              instructions: makeWriteInstructions(proofAccount, payer, proofSeed, ci * CHUNK_BYTES, chunkSlice(proof, ci)),
+              instructions: makeWriteInstructions(
+                proofAccount,
+                payer,
+                proofSeed,
+                ci * writeChunkBytes,
+                chunkSlice(proof, ci, writeChunkBytes),
+              ),
               label: `proof write chunk ${ci}`,
             }),
           );
@@ -2157,8 +2169,8 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
                   pubStageAccount!,
                   payer,
                   pubStageSeed!,
-                  ci * CHUNK_BYTES,
-                  chunkSlice(options.publicInputs, ci),
+                  ci * writeChunkBytes,
+                  chunkSlice(options.publicInputs, ci, writeChunkBytes),
                 ),
                 label: `public-input retry chunk ${ci}`,
               }),
@@ -2245,7 +2257,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           const onChainAcc = await rpc.getAccountInfo(proofAccount, commitment);
           let remaining = roundRes.failed;
           if (onChainAcc && onChainAcc.data.length === proof.length) {
-            const diff = findDifferingChunks(proof, onChainAcc.data).chunks;
+            const diff = findDifferingChunks(proof, onChainAcc.data, writeChunkBytes).chunks;
             remaining = diff;
             const diffSet = new Set(diff);
             for (let i = 0; i < totalChunks; i++) {
@@ -2278,7 +2290,13 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
             buildUnsignedTransaction({
               feePayer: txFeePayer,
               lifetime: freshLifetime,
-              instructions: makeWriteInstructions(proofAccount, payer, proofSeed, ci * CHUNK_BYTES, chunkSlice(proof, ci)),
+              instructions: makeWriteInstructions(
+                proofAccount,
+                payer,
+                proofSeed,
+                ci * writeChunkBytes,
+                chunkSlice(proof, ci, writeChunkBytes),
+              ),
               label: `proof retry chunk ${ci}`,
             }),
           );
@@ -2306,7 +2324,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
             if (!acc || acc.owner !== programs.upload || acc.data.length !== proof.length) {
               lastDiff = { chunks: Array.from({ length: totalChunks }, (_, i) => i), firstOffset: 0 };
             } else {
-              lastDiff = findDifferingChunks(proof, acc.data);
+              lastDiff = findDifferingChunks(proof, acc.data, writeChunkBytes);
               if (lastDiff.chunks.length === 0) {
                 matched = true;
                 break;

@@ -674,7 +674,7 @@ test(
       const customRecord = await deriveCreateWithSeedAddress(batchUser.address, customRecSeed, DEVNET_PROGRAMS.caller);
       const recRent = await baseRpc.getMinimumBalanceForRentExemption(RECORD_BYTES);
       const batchSponsor = createKeypairFeeSponsor(sponsorSigner);
-      const batchRes = await aspis.proveAndVerify({
+      const sponsoredBatchRes = await aspis.proveAndVerify({
         circuit: fibDesc,
         proof: fibProof6,
         publicInputs: fibWit.publicInputs,
@@ -707,15 +707,15 @@ test(
         },
         pollIntervalMs: 150,
       });
-      assert.equal(batchRes.verified, true);
-      assert.equal(batchRes.signingMode, 'wallet-batch');
-      assert.equal(batchRes.sponsorAddress, batchSponsor.address);
-      assert.ok(batchSponsor.sponsoredTransactionCount >= 64);
+      assert.equal(sponsoredBatchRes.verified, true);
+      assert.equal(sponsoredBatchRes.signingMode, 'wallet-batch');
+      assert.equal(sponsoredBatchRes.sponsorAddress, batchSponsor.address);
+      assert.equal(batchSponsor.sponsoredTransactionCount, sponsoredBatchRes.counts.totalTransactions);
       const recAcc = await baseRpc.getAccountInfo(customRecord);
       assert.ok(recAcc && recAcc.data[0] === 1, 'custom caller CPI must record verdict=1 on chain');
       console.log('E2E_CUSTOM_CPI_WALLET_BATCH_SPONSOR', JSON.stringify({
         sponsoredTxs: batchSponsor.sponsoredTransactionCount,
-        cu: Number(batchRes.computeUnits ?? 0n),
+        cu: Number(sponsoredBatchRes.computeUnits ?? 0n),
       }));
 
       // 11. Masked allowlist template: compile, register, witness, prove, and verify on chain!

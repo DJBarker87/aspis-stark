@@ -60,7 +60,27 @@ Because the ephemeral session key is the fee payer for `VERIFY`:
 
 ## Verify from your own Solana program
 
-To compose STARK verification with your own on-chain program instead of `aspis-stark-example-caller`, call `aspis.verifyInstruction(...)` to get the verifier `VERIFY` instruction and ComputeBudget instructions, or invoke the verifier by CPI from your Rust program using the `aspis-stark-cpi` crate (`invoke_verify` / `invoke_verify_with_id`):
+`proveAndVerify` accepts a `caller` option so an application's own instruction can consume the verified proof inside the same flow without going through `aspis-stark-example-caller`:
+
+```ts
+const result = await aspis.proveAndVerify({
+  circuit,
+  inputs: trace,
+  publicInputs,
+  signer,
+  caller: {
+    mode: 'custom',
+    extraComputeUnits: 20_000,
+    buildInstruction: ({ airId, airAddress, proofAccount, publicInputs, feePayer, userAddress, programs }) => ({
+      programAddress: myProgramId,
+      accounts: [/* verifier, airAddress, proofAccount, app accounts */],
+      data: encodeMyVerifyCall(airId, publicInputs),
+    }),
+  },
+});
+```
+
+You can also call `aspis.verifyInstruction(...)` directly to obtain the verifier `VERIFY` instruction and ComputeBudget instructions, or invoke the verifier by CPI from your Rust program using `aspis-stark-cpi` (`invoke_verify` / `invoke_verify_with_id`):
 
 ```ts
 const { airAddress, verifyInstruction, computeBudgetInstructions } = await aspis.verifyInstruction({
@@ -72,6 +92,17 @@ const { airAddress, verifyInstruction, computeBudgetInstructions } = await aspis
 ```
 
 Your program clears return data, invokes `VERIFY` with `[air_account, proof_account]` and data `[0x02] || public_inputs`, and checks that return data comes from the verifier program and equals `"ASTKRES1" || air_id (32) || SHA-256(public_inputs) (32) || 0x01`.
+
+## Ready-made templates and diagnostics
+
+The WASM module compiles directly against `aspis-stark-prover`, `aspis-stark-air`, `aspis-stark-circuit`, `aspis-stark-gadgets`, and `aspis-stark-explain` and exposes:
+
+- **Templates (`aspis.templates`):** `allowlist`, `claim`, `preimage`, and `rangeCheck` (all defaulting to `masked: true`), each returning `{ compile(config?), witness(config?, params) }` along with `merkleLeaf`, `merkleProof`, `deriveNullifier`, `deriveCommitment`, `encodeBytes32`, and `packPublicInputs`.
+- **Diagnostics (`aspis.explainProof`, `aspis.explainDescription`):** structured reports from `aspis-stark-explain` pinpointing rejected proof sections or invalid AIR description rules (also wired into `proveAndVerify`'s default error reporting).
+
+## Pluggable fee sponsor (`FeeSponsor`)
+
+Pass `feeSponsor` to `proveAndVerify` (in either `'session'` or `'wallet-batch'` mode) to let a separate sponsor pay staging rent and transaction fees instead of the user's wallet. In `'session'` mode, the sponsor funds the ephemeral session key (0 user wallet prompts unless a user-signed setup instruction is needed) and receives the swept refund after closing staging accounts; in `'wallet-batch'` mode, the sponsor is set as fee payer on every transaction (with 864-byte write chunks to fit two signatures inside the 1,232-byte packet limit). The package exports the `FeeSponsor` interface and an in-memory test double `createKeypairFeeSponsor` (no hosted sponsor service is included).
 
 ### Solana devnet program IDs
 
@@ -103,8 +134,8 @@ All proofs were generated with fixed seed `[7; 32]` at `log_blowup = 13`, `queri
 
 | Build | Raw bytes | Gzip bytes | Headers required |
 |---|---:|---:|---|
-| Single-threaded (default, `web` & `node`, SIMD128) | 675,080 | 267,373 | None (plain static host) |
-| Threaded (optional, `web-threads`, nightly + atomics + rayon) | 1,123,904 | 320,048 | `COOP: same-origin` + `COEP: require-corp` |
+| Single-threaded (default, `web` & `node`, SIMD128, includes prover + circuit/templates + explain) | 1,561,337 | 587,789 | None (plain static host) |
+| Threaded (optional, `web-threads`, nightly + atomics + rayon, prover-only baseline) | 1,123,904 | 320,048 | `COOP: same-origin` + `COEP: require-corp` |
 
 ### Proving time and peak memory (measured on Apple Silicon macOS)
 
