@@ -1,6 +1,6 @@
 # aspis-stark
 
-aspis-stark is a general STARK verifier for Solana. STARK proofs are normally considered too large to verify on Solana in a single transaction, so the usual routes wrap each STARK in an outer proof or spread verification over many transactions; aspis-stark registers any circuit as on-chain data and verifies a proof for that circuit natively in one transaction under Solana's 1,400,000 CU limit, and the Aspis private payment verifies at 1,053,948 CU on devnet. Because the Circle STARK verifier runs directly on-chain and uses only hashes, there is no wrapping proof, no trusted setup, and no elliptic-curve assumption for a quantum computer to break, and on-chain registration enforces a 128-bit security level that is proved in Lean 4 for every accepted circuit.
+aspis-stark is a general STARK verifier for Solana. STARK proofs are normally considered too large to verify on Solana in one transaction, so each STARK is wrapped in an outer proof or spread over many transactions. aspis-stark registers any circuit as on-chain data and verifies proofs natively in one transaction under the 1,400,000 CU limit, including the Aspis private payment at 1,053,948 CU on devnet. Because the on-chain Circle STARK verifier uses only hashes, there is no wrapping proof, no trusted setup, and no elliptic-curve assumption for a quantum computer to break. On-chain registration enforces a 128-bit security level, proved in Lean 4 for every accepted circuit.
 
 | Circuit | Rows | Verify | Proof |
 |---|---:|---:|---:|
