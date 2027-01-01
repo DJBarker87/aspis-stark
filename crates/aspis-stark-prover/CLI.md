@@ -2,7 +2,7 @@
 
 Changes (newest first):
 
-- 2027-01-01 (commit after 58c79523842): the mask column is no longer part of the trace file. For a description with a mask column the prover fills that column itself with fresh random values (`MASKING.md` section 4); the trace file holds the base columns and the C1 columns other than the mask column. The demo descriptions (`demo fib|chain`) now have the registration layout of AIR-FORMAT.md section 5.1 (mask column last as the one C1 column, four challenges before the C2 root, theta at row 4, zerocheck point from row 5), so `aspis_stark_air::register` accepts them at sizes that pass rule 14 (for example `n = 10`, `b = 13`, 21 queries).
+- 2027-01-01 (cf07ee979ba): the mask column is no longer part of the trace file. For a description with a mask column the prover fills that column itself with fresh random values (`MASKING.md` section 4); the trace file holds the base columns and the C1 columns other than the mask column. The demo descriptions (`demo fib|chain`) now have the registration layout of AIR-FORMAT.md section 5.1 (mask column last as the one C1 column, four challenges before the C2 root, theta at row 4, zerocheck point from row 5), so `aspis_stark_air::register` accepts them at sizes that pass rule 14 (for example `n = 10`, `b = 13`, 21 queries).
 - 2027-01-01 (d257e079220): first version.
 
 ```text

@@ -20,11 +20,13 @@ const PROV_LOGUP: u32 = 3 << 28;
 const PROV_KIND: u32 = 0xf << 28;
 const PROV_VAL: u32 = (1 << 28) - 1;
 
-/// Validate a description and check the registration rules S1 to S7 and 14.
+/// Validate a description (rules 1 to 13, with S11 inside rule 11) and check
+/// the registration rules S1 to S10 and 14.
 pub fn register(bytes: &[u8]) -> Result<Info, Error> {
     let info = validate(bytes)?;
     let air = view(bytes)?;
     scope(&air)?;
+    scope_lanes(&air)?;
     if !config_ok128(&air) {
         return Err(Error::Security);
     }
@@ -237,6 +239,440 @@ pub fn scope(air: &Air) -> Result<(), Error> {
     const _: () = assert!(MAX_ENTRIES * MAX_TABLES < 0x7fff_ffff);
     if links >= 0x7fff_ffff {
         return Err(Error::ScopeCopy);
+    }
+    Ok(())
+}
+
+/// Register tags of the S8 to S10 walk (`StarkGen/Bytecode/Checks.lean`, `Tag`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tag {
+    /// Depends only on base columns, public inputs, constants, row selectors
+    /// and the sumcheck point.
+    Clean,
+    /// Output `idx` of `SELPROD first len`.
+    SelProd { first: u8, len: u8, idx: u16 },
+    /// `SELSUM` of row set `set` whose `hi`, `lo` blocks were, when it ran,
+    /// exactly the two `SELPROD` blocks of the set's split.
+    SelSum { set: u8, hi: u16, lo: u16 },
+    /// Column `c` at any opening.
+    Col(u16),
+    /// The challenge row `n + 5` (mu).
+    Mu,
+    /// Output `j` of `LOGUP`.
+    Logup(u8),
+    Dirty,
+}
+
+impl Tag {
+    fn clean(self, n_base: u32) -> bool {
+        match self {
+            Tag::Clean | Tag::SelProd { .. } | Tag::SelSum { .. } => true,
+            Tag::Col(c) => (c as u32) < n_base,
+            _ => false,
+        }
+    }
+}
+
+/// Instruction length, output block `(d, count)` and input blocks of one
+/// instruction (the `reads` and `writes` of the Lean model).
+fn regs_of(air: &Air, ins: &[u8], reads: &mut Vec<(usize, usize)>) -> (usize, usize, usize) {
+    let b = air.bytes;
+    let n = air.log_rows;
+    let op = ins[0];
+    let d = rd_u16(ins, 1) as usize;
+    let r = |at: usize| rd_u16(ins, at) as usize;
+    reads.clear();
+    match op {
+        OP_ADD | OP_SUB | OP_MUL => {
+            reads.push((r(3), 1));
+            reads.push((r(5), 1));
+            (7, d, 1)
+        }
+        OP_SQR | OP_SQSUB => {
+            reads.push((r(3), 1));
+            (5, d, 1)
+        }
+        OP_MULC | OP_ADDC => {
+            reads.push((r(3), 1));
+            (9, d, 1)
+        }
+        OP_MULP => {
+            reads.push((r(3), 1));
+            (7, d, 1)
+        }
+        OP_FMA => {
+            reads.push((r(3), 1));
+            reads.push((r(5), 1));
+            reads.push((r(7), 1));
+            (9, d, 1)
+        }
+        OP_SEL => {
+            reads.push((r(5), 1));
+            reads.push((r(7), 1));
+            (9, d, 1)
+        }
+        OP_PACK4 => {
+            let mut i = 0usize;
+            while i < 4 {
+                reads.push((r(3 + 2 * i), 1));
+                i += 1;
+            }
+            (11, d, 1)
+        }
+        OP_PMA => {
+            let mut i = 0usize;
+            while i < 6 {
+                reads.push((r(3 + 2 * i), 1));
+                i += 1;
+            }
+            (15, d, 1)
+        }
+        OP_SUM => {
+            let m = rd_u8(ins, 3) as usize;
+            let mut i = 0usize;
+            while i < m {
+                reads.push((r(4 + 2 * i), 1));
+                i += 1;
+            }
+            (4 + 2 * m, d, 1)
+        }
+        OP_LINC => {
+            let m = rd_u8(ins, 3) as usize;
+            let mut i = 0usize;
+            while i < m {
+                reads.push((r(4 + LINC_TERM_BYTES * i), 1));
+                i += 1;
+            }
+            (4 + LINC_TERM_BYTES * m, d, 1)
+        }
+        OP_LDCOL => (6, d, 1),
+        OP_LDCOLS => (8, d, r(5)),
+        OP_LDPUB | OP_LDCH => (5, d, 1),
+        OP_LDCHS => (7, d, r(5)),
+        OP_LDK | OP_ROWSEL => (7, d, 1),
+        OP_EMIT | OP_EMITSUM => {
+            reads.push((d, 1));
+            (3, 0, 0)
+        }
+        OP_SELPROD => (5, d, 1usize << rd_u8(ins, 4)),
+        OP_SELSUM => {
+            let nl = rd_u8(b, air.set_at[rd_u8(ins, 3) as usize]) as u32;
+            reads.push((r(4), 1usize << (n - nl)));
+            reads.push((r(6), 1usize << nl));
+            (8, d, 1)
+        }
+        OP_DOTS => {
+            let m = rd_u8(ins, 3) as usize;
+            let mut i = 0usize;
+            while i < m {
+                reads.push((r(6 + DOTS_TERM_BYTES * i), 1));
+                i += 1;
+            }
+            (6 + DOTS_TERM_BYTES * m, d, rd_u8(ins, 4) as usize + rd_u8(ins, 5) as usize)
+        }
+        OP_POS2 => {
+            reads.push((r(3), 24));
+            reads.push((r(5), 24));
+            reads.push((r(7), 24));
+            reads.push((r(9), 3));
+            reads.push((r(11), 1));
+            reads.push((r(13), 16));
+            (16, d, 7)
+        }
+        OP_LOGUP => {
+            let tv = table_view(b, air.table_at[rd_u8(ins, 3) as usize]).ok();
+            let (lanes, nl) = match tv {
+                Some(t) => (t.n_lanes as usize, t.nl),
+                None => (0, 0),
+            };
+            let k = rd_u8(ins, 4) as usize;
+            reads.push((r(5), lanes));
+            reads.push((r(7), 1usize << (n - nl)));
+            reads.push((r(9), 1usize << nl));
+            reads.push((r(11), 1));
+            let mut j = 0usize;
+            while j < k {
+                reads.push((r(13 + 6 * j), 1));
+                reads.push((r(15 + 6 * j), 1));
+                reads.push((r(17 + 6 * j), 1));
+                j += 1;
+            }
+            (13 + 6 * k, d, k)
+        }
+        _ => (3, 0, 0),
+    }
+}
+
+/// True when registers `x .. x + 2^len` carry the tags of `SELPROD first len`.
+fn is_selprod_block(tag: &[Tag], x: usize, first: u32, len: u32) -> bool {
+    let mut i = 0usize;
+    while i < 1usize << len {
+        if tag[x + i] != (Tag::SelProd { first: first as u8, len: len as u8, idx: i as u16 }) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether row `row` is in the row set at `at`.
+fn set_contains(b: &[u8], at: usize, row: u32) -> bool {
+    let nl = rd_u8(b, at) as u32;
+    let (rh, rl) = (row >> nl, row & ((1u32 << nl) - 1));
+    let n_groups = rd_u8(b, at + 1) as usize;
+    let mut p = at + 2;
+    let mut g = 0usize;
+    while g < n_groups {
+        let n_lo = rd_u8(b, p) as usize;
+        let mut lo_in = false;
+        let mut i = 0usize;
+        while i < n_lo {
+            if rd_u8(b, p + 1 + i) as u32 == rl {
+                lo_in = true;
+            }
+            i += 1;
+        }
+        p += 1 + n_lo;
+        let n_hi = rd_u16(b, p) as usize;
+        let mut i = 0usize;
+        while i < n_hi {
+            if lo_in && rd_u16(b, p + 2 + 2 * i) as u32 == rh {
+                return true;
+            }
+            i += 1;
+        }
+        p += 2 + 2 * n_hi;
+        g += 1;
+    }
+    false
+}
+
+/// Rules S8, S9 and S10 (`AIR-FORMAT.md` section 5.1) on a description that
+/// passed `validate` and S1 to S7 (so there is at most one table and one
+/// `LOGUP`, with `k = 2`).
+pub fn scope_lanes(air: &Air) -> Result<(), Error> {
+    let b = air.bytes;
+    let n = air.log_rows;
+    let mu_row = n + 5;
+    let n_regs = air.n_regs as usize;
+    let mut tag: Vec<Tag> = vec![Tag::Dirty; n_regs];
+    tag[0] = Tag::Clean;
+    tag[1] = Tag::Clean;
+    let code = &b[air.code_at..air.code_end];
+    let mut reads: Vec<(usize, usize)> = Vec::with_capacity(8);
+    // Emitted lanes: count, and the tags of the last two.
+    let mut n_emit = 0usize;
+    let mut last = [Tag::Dirty; 2];
+    // Index of the first emitted lane that is not clean.
+    let mut first_dirty = usize::MAX;
+    // Offsets of every instruction, for the S9 tail.
+    let mut starts: Vec<usize> = Vec::with_capacity(air.n_instr as usize);
+    // LOGUP operands (act, h1, h2) and the instruction index after it.
+    let mut logup: Option<(usize, usize, usize, usize)> = None;
+    let mut n_sum = 0usize;
+    let mut pc = 0usize;
+    while pc < code.len() {
+        let ins = &code[pc..];
+        starts.push(pc);
+        let op = ins[0];
+        let (len, d, outs) = regs_of(air, ins, &mut reads);
+        let all_clean = |tag: &[Tag], reads: &[(usize, usize)]| {
+            let mut i = 0usize;
+            while i < reads.len() {
+                let (x, m) = reads[i];
+                let mut j = 0usize;
+                while j < m {
+                    if !tag[x + j].clean(air.n_base) {
+                        return false;
+                    }
+                    j += 1;
+                }
+                i += 1;
+            }
+            true
+        };
+        match op {
+            OP_LDCOL | OP_LDCOLS => {
+                let c = rd_u16(ins, 3);
+                let mut i = 0usize;
+                while i < outs {
+                    tag[d + i] = Tag::Col(c + i as u16);
+                    i += 1;
+                }
+            }
+            OP_LDCH | OP_LDCHS => {
+                let c = rd_u16(ins, 3) as u32;
+                let mut i = 0usize;
+                while i < outs {
+                    tag[d + i] = if c + i as u32 == mu_row { Tag::Mu } else { Tag::Dirty };
+                    i += 1;
+                }
+            }
+            OP_SELPROD => {
+                let (first, l) = (rd_u8(ins, 3), rd_u8(ins, 4));
+                let mut i = 0usize;
+                while i < outs {
+                    tag[d + i] = Tag::SelProd { first, len: l, idx: i as u16 };
+                    i += 1;
+                }
+            }
+            OP_SELSUM => {
+                let set = rd_u8(ins, 3);
+                let nl = rd_u8(b, air.set_at[set as usize]) as u32;
+                let (hi, lo) = (rd_u16(ins, 4), rd_u16(ins, 6));
+                // S10 (2): the blocks are the selector blocks of the set's split
+                // when SELSUM runs.
+                let sel = n - nl >= 1
+                    && nl >= 1
+                    && is_selprod_block(&tag, hi as usize, 0, n - nl)
+                    && is_selprod_block(&tag, lo as usize, n - nl, nl);
+                tag[d] = if !all_clean(&tag, &reads) {
+                    Tag::Dirty
+                } else if sel {
+                    Tag::SelSum { set, hi, lo }
+                } else {
+                    Tag::Clean
+                };
+            }
+            OP_LOGUP => {
+                let tb = rd_u8(ins, 3) as usize;
+                let tv = table_view(b, air.table_at[tb])?;
+                let nl = tv.nl;
+                let (z, hi, lo, act) = (rd_u16(ins, 5) as usize, rd_u16(ins, 7), rd_u16(ins, 9), rd_u16(ins, 11) as usize);
+                // S10 (1): every register of both blocks still holds its
+                // SELPROD output.
+                if n - nl < 1
+                    || nl < 1
+                    || !is_selprod_block(&tag, hi as usize, 0, n - nl)
+                    || !is_selprod_block(&tag, lo as usize, n - nl, nl)
+                {
+                    return Err(Error::ScopeSelectors);
+                }
+                let act_ok = act == 1
+                    || match tag[act] {
+                        Tag::SelSum { set, .. } => {
+                            let at = air.set_at[set as usize];
+                            let mut ok = rd_u8(b, at) as u32 == nl;
+                            if ok {
+                                let mut e = 0usize;
+                                while ok && e < tv.n_entries as usize {
+                                    let ea = tv.entries_at + ENTRY_BYTES * e;
+                                    let row = ((rd_u16(b, ea + 1) as u32) << nl) | rd_u8(b, ea + 3) as u32;
+                                    ok = set_contains(b, at, row);
+                                    e += 1;
+                                }
+                            }
+                            ok
+                        }
+                        _ => false,
+                    };
+                if !act_ok {
+                    return Err(Error::ScopeSelectors);
+                }
+                let mut i = 0usize;
+                while i < tv.n_lanes as usize {
+                    if !tag[z + i].clean(air.n_base) {
+                        return Err(Error::ScopeSelectors);
+                    }
+                    i += 1;
+                }
+                let h1 = rd_u16(ins, 17) as usize;
+                let h2 = rd_u16(ins, 23) as usize;
+                let mut j = 0usize;
+                while j < outs {
+                    tag[d + j] = Tag::Logup(j as u8);
+                    j += 1;
+                }
+                logup = Some((act, h1, h2, starts.len()));
+            }
+            OP_EMIT => {
+                let t = tag[rd_u16(ins, 1) as usize];
+                last[0] = last[1];
+                last[1] = t;
+                n_emit += 1;
+                if !t.clean(air.n_base) && air.n_tables == 0 {
+                    return Err(Error::ScopeLanes);
+                }
+                if !t.clean(air.n_base) && first_dirty == usize::MAX {
+                    first_dirty = n_emit - 1;
+                }
+            }
+            OP_EMITSUM => {
+                n_sum += 1;
+            }
+            _ => {
+                let v = if all_clean(&tag, &reads) { Tag::Clean } else { Tag::Dirty };
+                let mut i = 0usize;
+                while i < outs {
+                    tag[d + i] = v;
+                    i += 1;
+                }
+            }
+        }
+        pc += len;
+    }
+    // S8.
+    if air.n_tables == 1 && (n_emit < 2 || first_dirty < n_emit - 2 || last[0] != Tag::Logup(0) || last[1] != Tag::Logup(1)) {
+        return Err(Error::ScopeLanes);
+    }
+    // S9.
+    if air.n_tables == 0 {
+        if n_sum != 0 {
+            return Err(Error::ScopeSums);
+        }
+        return Ok(());
+    }
+    let (act, h1, h2, after) = match logup {
+        Some(x) => x,
+        None => return Err(Error::ScopeSums),
+    };
+    let k = starts.len();
+    if n_sum != 1 || k < 7 || after > k - 7 {
+        return Err(Error::ScopeSums);
+    }
+    let at = |i: usize| &code[starts[k - 7 + i]..];
+    let r = |i: usize, o: usize| rd_u16(at(i), o) as usize;
+    let ops = [OP_LDCH, OP_SQR, OP_SUB, OP_FMA, OP_FMA, OP_MUL, OP_EMITSUM];
+    let mut i = 0usize;
+    while i < 7 {
+        if at(i)[0] != ops[i] {
+            return Err(Error::ScopeSums);
+        }
+        i += 1;
+    }
+    // LDCH m; SQR m2 m; SUB na 1 act; FMA c m2 na m; FMA hc m2 h2 h1; MUL s c hc; EMITSUM s.
+    let (m, m2, na, c, hc, sreg) = (r(0, 1), r(1, 1), r(2, 1), r(3, 1), r(4, 1), r(5, 1));
+    let shape = r(0, 3) as u32 == mu_row
+        && r(1, 3) == m
+        && r(2, 3) == 1
+        && r(2, 5) == act
+        && r(3, 3) == m2
+        && r(3, 5) == na
+        && r(3, 7) == m
+        && r(4, 3) == m2
+        && r(4, 5) == h2
+        && r(4, 7) == h1
+        && r(5, 3) == c
+        && r(5, 5) == hc
+        && r(6, 1) == sreg;
+    let distinct = [act, h1, h2].iter().all(|&x| x != m && x != m2 && x != na && x != c && x != hc)
+        && m2 != m
+        && na != m
+        && na != m2
+        && c != m2
+        && hc != c;
+    if !shape || !distinct {
+        return Err(Error::ScopeSums);
+    }
+    // No instruction between LOGUP and the tail writes act, h1 or h2.
+    let mut i = after;
+    while i < k - 7 {
+        let ins = &code[starts[i]..];
+        let (_, d, outs) = regs_of(air, ins, &mut reads);
+        if [act, h1, h2].iter().any(|&x| x >= d && x < d + outs) {
+            return Err(Error::ScopeSums);
+        }
+        i += 1;
     }
     Ok(())
 }

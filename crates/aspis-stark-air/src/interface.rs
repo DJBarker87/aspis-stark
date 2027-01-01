@@ -144,3 +144,51 @@ pub fn evaluate_pieces(air: &Air, public: &[&[u8]], claims: &[F], point: &[F], c
     }
     evaluate(air, &buf, claims, point, challenges)
 }
+
+/// The core's verifier configuration of a valid description, with the
+/// binding mode chosen by the caller (`AirBinding::Hash(sha256(description))`
+/// on chain, `AirBinding::None` for the V2-compatible seed). This is the one
+/// conversion from a description to `aspis_stark::Config`; the verifier
+/// program and the prover both use it.
+pub fn stark_config<'a>(air: &Air<'a>, air_binding: aspis_stark::AirBinding) -> aspis_stark::Config<'a> {
+    use aspis_stark::config::{MAX_DIGITS, MAX_POINTS};
+    let p = config_params(air);
+    let mut points = [aspis_stark::RowOffset::Current; MAX_POINTS];
+    let mut i = 0usize;
+    while i < p.num_points && i < MAX_POINTS {
+        points[i] = match p.points[i] {
+            RowOffset::Current => aspis_stark::RowOffset::Current,
+            RowOffset::Next => aspis_stark::RowOffset::Next,
+            RowOffset::Xor(m) => aspis_stark::RowOffset::Xor(m),
+        };
+        i += 1;
+    }
+    let mut tau = [0u8; MAX_DIGITS];
+    tau.copy_from_slice(&p.tau[..MAX_DIGITS]);
+    aspis_stark::Config {
+        log_rows: p.log_rows,
+        base_cols: p.base_cols,
+        c2_ext_cols: p.c2_ext_cols,
+        c1_ext_cols: p.c1_ext_cols,
+        points,
+        num_points: p.num_points,
+        tau,
+        pre_c2_challenges: p.pre_c2_challenges,
+        post_c2_challenges: p.post_c2_challenges,
+        zk: p.zk_mask_col.map(|mask_col| aspis_stark::ZkLayout { mask_col }),
+        sumcheck_degree: p.sumcheck_degree,
+        log_blowup: p.log_blowup,
+        queries: p.queries,
+        query_blocks: p.query_blocks,
+        query_draws: p.query_draws,
+        ood_points: p.ood_points,
+        ood_max_attempts: p.ood_max_attempts,
+        slot_nodes: p.slot_nodes,
+        fold_log_arity: p.fold_log_arity,
+        magic: p.magic,
+        variant: p.variant,
+        seed_domain: p.seed_domain,
+        opening_domain: p.opening_domain,
+        air_binding,
+    }
+}

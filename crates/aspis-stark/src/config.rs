@@ -320,12 +320,41 @@ impl<'b> Writer<'b> {
     }
 }
 
-/// Registration-time check that `cfg` meets the 128-bit soundness target under the Lean
-/// predicate over `StarkGen.Config` (the numeric conditions of `Config.WF` and
-/// `ErrorBound cfg <= 2^-128`). Registration calls this after [`Config::validate`].
-/// The computable predicate is supplied by the Lean model; until it is ported this
-/// function admits no configuration.
-pub fn config_ok128(cfg: &Config) -> bool {
-    let _ = cfg;
-    false
+/// The circuit counts of the soundness model that a `Config` does not carry
+/// (`StarkGen.Config` fields `lanes`, `helpers`, `links`, `dLink`; for an AIR
+/// description they are the four counts of its Protocol section).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CircuitCounts {
+    pub lanes: u32,
+    pub helpers: u32,
+    pub links: u32,
+    pub link_degree: u32,
+}
+
+/// Registration-time check that `cfg` with the circuit counts `counts` meets the
+/// 128-bit soundness target: `Config.ok128 (Config.withM31 cfg)` of
+/// `StarkGen/Registration.lean`, computed exactly by [`crate::ok128`] (the numeric
+/// conditions of `Config.WF`, the side conditions of the query bound and
+/// `upper cfg <= 2^-128`). Registration calls this after [`Config::validate`].
+/// `aspis_stark_air::config_ok128` evaluates the same function on the model
+/// parameters read from an AIR description.
+pub fn config_ok128(cfg: &Config, counts: &CircuitCounts) -> bool {
+    let p = crate::ok128::Params {
+        n: cfg.log_rows,
+        log_blowup: cfg.log_blowup,
+        queries: cfg.queries as u32,
+        sumcheck_degree: cfg.sumcheck_degree as u32,
+        cols: cfg.cols() as u32,
+        base: cfg.base_cols as u32,
+        lanes: counts.lanes,
+        helpers: counts.helpers,
+        links: counts.links,
+        link_degree: counts.link_degree,
+        openings: cfg.claim_sets() as u32,
+        ood_points: cfg.ood_points as u32,
+    };
+    match crate::ok128::derive(&p) {
+        Some(c) => crate::ok128::ok(&c),
+        None => false,
+    }
 }

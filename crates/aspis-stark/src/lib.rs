@@ -19,6 +19,7 @@ pub mod fold;
 pub mod heap;
 pub mod layout;
 pub mod merkle;
+pub mod ok128;
 pub mod points;
 pub mod semantic;
 pub mod transcript;
@@ -26,7 +27,7 @@ pub mod verify;
 pub mod weights;
 
 pub use crate::hash::Digest32;
-pub use config::{AirBinding, Config, RowOffset, ZkLayout};
+pub use config::{config_ok128, AirBinding, CircuitCounts, Config, RowOffset, ZkLayout};
 pub use error::{Error, EvalError};
 pub use evaluator::{ConstraintEvaluator, NoZk, ZkWeights};
 

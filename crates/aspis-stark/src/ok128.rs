@@ -1,4 +1,6 @@
 //! The registration predicate `Config.ok128` of the Lean soundness model
+//! (moved here unchanged from `aspis-stark-air`, which re-exports it as
+//! `aspis_stark_air::ok128`, so that the core and the AIR crate share one copy)
 //! (`proofs/v2/starkgen/StarkGen/Registration.lean`), computed exactly in
 //! integers: no floating point and no rounding.
 //!

@@ -22,7 +22,8 @@ pub mod field;
 pub mod format;
 pub mod interface;
 pub mod logup;
-pub mod ok128;
+/// The registration predicate `Config.ok128`; one copy, in the verifier core.
+pub use aspis_stark::ok128;
 pub mod poseidon;
 pub mod register;
 pub mod validate;
@@ -33,5 +34,6 @@ pub mod builder;
 pub use air::{view, Air, Error};
 pub use eval::{combine, evaluate, run, Outputs};
 pub use field::F;
+pub use interface::stark_config;
 pub use register::{config_ok128, register};
 pub use validate::{validate, Info};

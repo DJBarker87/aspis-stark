@@ -96,34 +96,45 @@ pub fn prove_rounds<H: Digest32, E: ConstraintEvaluator + Sync>(
         let half = 1usize << remaining;
         let bit = n - 1 - round; // row bit of this coordinate
         let mut values = vec![F::ZERO; deg + 1];
+        // Line value of a table at `t`: `tab[b] + t * (tab[half + b] - tab[b])`, or with the
+        // halves exchanged for a flipped coordinate (xor masks).
+        let flips: Vec<bool> = masks.iter().map(|&m| (m >> bit) & 1 == 1).collect();
+        let mask_pos: Vec<usize> = (0..cfg.num_points)
+            .map(|p| match cfg.points[p] {
+                RowOffset::Next => usize::MAX,
+                o => masks.iter().position(|&v| v == xor_mask(o)).unwrap(),
+            })
+            .collect();
         for t in 0..=deg {
             let tf = F([t as u32, 0, 0, 0, 0]);
-            // Line values of every table at coordinate `round` = t (or 1 - t when flipped).
-            let lines: Vec<Vec<Vec<F>>> = masks
-                .iter()
-                .enumerate()
-                .map(|(mi, &m)| {
-                    let flip = (m >> bit) & 1 == 1;
-                    let tt = if flip { F::ONE.sub(tf) } else { tf };
-                    tables[mi]
-                        .iter()
-                        .map(|tab| (0..half).map(|b| tab[b].add(tt.mul(tab[half + b].sub(tab[b])))).collect())
-                        .collect()
-                })
-                .collect();
-            // The successor of (prefix, t, 1..1) leaves the multilinear tables.
-            let mut xlast: Vec<F> = prefix.clone();
-            xlast.push(tf);
-            xlast.extend(core::iter::repeat(F::ONE).take(remaining));
+            // The successor of (prefix, t, 1..1) is (prefix', 1 - t, 0..0): only the rows whose
+            // low `remaining` bits are zero carry weight.
             let carried: Vec<F> = {
+                let mut xlast: Vec<F> = prefix.clone();
+                xlast.push(tf);
+                xlast.extend(core::iter::repeat(F::ONE).take(remaining));
                 let mut q = vec![F::ZERO; n];
                 opening_point(RowOffset::Next, &xlast, &mut q);
-                let eq = eq_table(&q);
-                cols.iter().map(|c| mle_at(c, &eq)).collect()
+                debug_assert!(q[round + 1..].iter().all(|v| *v == F::ZERO));
+                let eq = eq_table(&q[..round + 1]);
+                let parts = par_ranges(ncols, |lo, hi| {
+                    (lo..hi)
+                        .map(|c| {
+                            let col = &cols[c];
+                            let mut acc = F::ZERO;
+                            for (k, e) in eq.iter().enumerate() {
+                                acc = acc.add(e.mul(col[k << remaining]));
+                            }
+                            acc
+                        })
+                        .collect::<Vec<F>>()
+                });
+                parts.into_iter().flatten().collect()
             };
-            let lines = &lines;
+            let tables = &tables;
+            let flips = &flips;
             let carried = &carried;
-            let masks = &masks;
+            let mask_pos = &mask_pos;
             let prefix = &prefix;
             let parts = par_ranges(half, |lo, hi| -> Result<F, ProveError> {
                 let mut sum = F::ZERO;
@@ -137,24 +148,21 @@ pub fn prove_rounds<H: Digest32, E: ConstraintEvaluator + Sync>(
                     }
                     for p in 0..cfg.num_points {
                         let dst = &mut claims[p * ncols..(p + 1) * ncols];
-                        match cfg.points[p] {
+                        let (mi, bb) = match cfg.points[p] {
                             RowOffset::Next => {
                                 if b + 1 < half {
-                                    for c in 0..ncols {
-                                        dst[c] = lines[0][c][b + 1];
-                                    }
+                                    (0, b + 1)
                                 } else {
                                     dst.copy_from_slice(carried);
+                                    continue;
                                 }
                             }
-                            o => {
-                                let m = xor_mask(o);
-                                let mi = masks.iter().position(|&v| v == m).unwrap();
-                                let bb = b ^ (m as usize & (half - 1));
-                                for c in 0..ncols {
-                                    dst[c] = lines[mi][c][bb];
-                                }
-                            }
+                            o => (mask_pos[p], b ^ (xor_mask(o) as usize & (half - 1))),
+                        };
+                        let (lo_i, hi_i) = if flips[mi] { (half + bb, bb) } else { (bb, half + bb) };
+                        for c in 0..ncols {
+                            let tab = &tables[mi][c];
+                            dst[c] = tab[lo_i].add(tf.mul(tab[hi_i].sub(tab[lo_i])));
                         }
                     }
                     let c = eval.evaluate(cfg, public, &claims, &x, challenges).map_err(|_| ProveError::Evaluator)?;

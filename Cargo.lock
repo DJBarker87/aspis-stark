@@ -11,6 +11,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "aspis-stark-air"
+version = "0.1.0"
+dependencies = [
+ "aspis-stark",
+ "sha2",
+ "solmath-fields",
+]
+
+[[package]]
+name = "aspis-stark-prover"
+version = "0.1.0"
+dependencies = [
+ "aspis-stark",
+ "aspis-stark-air",
+ "sha2",
+ "solmath-fields",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,10 +1,11 @@
 //! Honest proofs of the generic prover (tests/vectors/SOURCE.txt) accepted by the core:
-//! the Fibonacci AIR without a mask column (two shapes) and with a zero mask column,
-//! AIR hash absorbed (`AirBinding::Hash(SHA-256(air.bin))`).
+//! the Fibonacci AIR in the registration layout (AIR-FORMAT.md section 5.1: the mask
+//! column last as the one C1 column, four challenges before the C2 root), at two
+//! shapes, AIR hash absorbed (`AirBinding::Hash(SHA-256(air.bin))`).
 //!
 //! The evaluator below computes what the AIR interpreter (aspis-stark-air `evaluate`)
 //! computes for this description: five constraints combined by powers of
-//! `theta = challenges[n]`, times `eq(challenges[0..n], point)`.
+//! `theta = challenges[4]`, times `eq(challenges[5..5 + n], point)`.
 
 use aspis_stark::config::MAX_DIGITS;
 use aspis_stark::field::F;
@@ -46,7 +47,7 @@ fn eq_poly(z: &[F], a: &[F]) -> F {
     acc
 }
 
-/// Fibonacci: columns a, b (base), one C2 column (unconstrained, or the mask).
+/// Fibonacci: columns a, b (base), one unconstrained C2 column and the mask column (C1).
 /// `a' = b`, `b' = a + b` except on the last row; `a = p0`, `b = p1` on the first row;
 /// `b = p2` on the last row.
 struct Fib;
@@ -55,7 +56,7 @@ impl ConstraintEvaluator for Fib {
         let n = cfg.log_rows as usize;
         let cols = cfg.cols();
         let pubs: Vec<u8> = public.concat();
-        if pubs.len() != 12 || claims.len() != 2 * cols || point.len() != n || ch.len() < n + 1 {
+        if pubs.len() != 12 || claims.len() != 2 * cols || point.len() != n || ch.len() < n + 5 {
             return Err(EvalError);
         }
         let p = |i: usize| lift(u32::from_le_bytes(pubs[4 * i..4 * i + 4].try_into().unwrap()));
@@ -70,17 +71,17 @@ impl ConstraintEvaluator for Fib {
             first.mul(b.sub(p(1))),
             last.mul(b.sub(p(2))),
         ];
-        let theta = ch[n];
+        let theta = ch[4];
         let mut comp = F::ZERO;
         for i in (0..5).rev() {
             comp = comp.mul(theta).add(c[i]);
         }
-        Ok(eq_poly(&ch[..n], point).mul(comp))
+        Ok(eq_poly(&ch[5..5 + n], point).mul(comp))
     }
 }
 
-/// The `Config` the AIR description maps to (`protocol()` of the prover's demo).
-fn fib_config(n: u32, b: u32, q: usize, mask: bool, air_hash: [u8; 32]) -> Config<'static> {
+/// The `Config` the AIR description maps to (`schedule()` of the prover's demo).
+fn fib_config(n: u32, b: u32, q: usize, air_hash: [u8; 32]) -> Config<'static> {
     let mut tau = [0u8; MAX_DIGITS];
     for d in 0..(n / 2) as usize {
         tau[d] = d as u8;
@@ -90,13 +91,13 @@ fn fib_config(n: u32, b: u32, q: usize, mask: bool, air_hash: [u8; 32]) -> Confi
         log_rows: n,
         base_cols: 2,
         c2_ext_cols: 1,
-        c1_ext_cols: 0,
+        c1_ext_cols: 1,
         points: [RowOffset::Current, RowOffset::Next, RowOffset::Current, RowOffset::Current],
         num_points: 2,
         tau,
-        pre_c2_challenges: 0,
-        post_c2_challenges: n as usize + 1,
-        zk: if mask { Some(ZkLayout { mask_col: 2 }) } else { None },
+        pre_c2_challenges: 4,
+        post_c2_challenges: n as usize + 2,
+        zk: Some(ZkLayout { mask_col: 3 }),
         sumcheck_degree: n as usize + 2,
         log_blowup: b,
         queries: q,
@@ -120,20 +121,16 @@ struct Vector {
     proof: Vec<u8>,
 }
 
-fn load(name: &str, n: u32, b: u32, q: usize, mask: bool) -> Vector {
+fn load(name: &str, n: u32, b: u32, q: usize) -> Vector {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors").join(name);
     let air = std::fs::read(dir.join("air.bin")).unwrap();
-    let cfg = fib_config(n, b, q, mask, Sha.digest(&[&air]));
+    let cfg = fib_config(n, b, q, Sha.digest(&[&air]));
     cfg.validate().unwrap();
     Vector { cfg, public: std::fs::read(dir.join("public.bin")).unwrap(), proof: std::fs::read(dir.join("proof.bin")).unwrap() }
 }
 
-fn vectors() -> [(&'static str, Vector); 3] {
-    [
-        ("fib_n8_b8_q16", load("fib_n8_b8_q16", 8, 8, 16, false)),
-        ("fib_n8_b8_q16_mask", load("fib_n8_b8_q16_mask", 8, 8, 16, true)),
-        ("fib_n10_b6_q12", load("fib_n10_b6_q12", 10, 6, 12, false)),
-    ]
+fn vectors() -> [(&'static str, Vector); 2] {
+    [("fib_n10_b13_q21", load("fib_n10_b13_q21", 10, 13, 21)), ("fib_n10_b14_q19", load("fib_n10_b14_q19", 10, 14, 19))]
 }
 
 #[test]

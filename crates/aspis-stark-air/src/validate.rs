@@ -1093,8 +1093,12 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
         return Err(Error::EmitCount);
     }
     let mut degree = 0u32;
+    let mut saturated = false;
     let mut j = 0usize;
     while j < n as usize {
+        if cdeg[j] == 255 || sdeg[j] == 255 {
+            saturated = true;
+        }
         let c = cdeg[j] as u32 + 1;
         let s = sdeg[j] as u32;
         let m = if c > s { c } else { s };
@@ -1138,6 +1142,12 @@ pub fn validate(bytes: &[u8]) -> Result<Info, Error> {
         || rd_u8(b, pc_at + 6) as u32 != link_degree
     {
         return Err(Error::Counts);
+    }
+    // Rule 11, S11: degrees saturate at 255 (u8), so a computed 255 may stand
+    // for any larger true degree and is rejected. Checked last, so that this
+    // error means every other rule of `validate` holds.
+    if saturated {
+        return Err(Error::DegreeSaturated);
     }
     Ok(Info { n_emit, n_sum, degree, cu_ceiling: cu_total })
 }

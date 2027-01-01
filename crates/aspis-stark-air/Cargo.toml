@@ -5,9 +5,6 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "AIR description format, validator and constraint interpreter for the aspis-stark verifier"
 
-# Standalone crate: it is not a member of the repository workspace.
-[workspace]
-
 [features]
 default = []
 # Builder library for writing AIR descriptions in Rust (std only).
@@ -15,6 +12,8 @@ builder = ["std"]
 std = []
 
 [dependencies]
+# The verifier core, for the shared registration predicate `ok128` only.
+aspis-stark = { path = "../aspis-stark" }
 solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31"] }
 
 [dev-dependencies]

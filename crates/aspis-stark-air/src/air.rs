@@ -60,6 +60,17 @@ pub enum Error {
     ScopeConditions,
     /// Run-time input of the wrong length or non-canonical.
     Input,
+    /// Registration rule S8: an emitted value depends on a challenge or a
+    /// non-base column, or the two `LOGUP` outputs are not the last two `EMIT`s.
+    ScopeLanes,
+    /// Registration rule S9: the sum terms are not the LogUp helper term.
+    ScopeSums,
+    /// Registration rule S10: `LOGUP`'s `hi`, `lo` or `act` are not the table's
+    /// row selectors and an activity covering every entry row.
+    ScopeSelectors,
+    /// Rule 11 (S11): a constraint or sum-term degree reaches 255, where the
+    /// degree arithmetic saturates.
+    DegreeSaturated,
 }
 
 #[derive(Clone, Copy, Debug)]
