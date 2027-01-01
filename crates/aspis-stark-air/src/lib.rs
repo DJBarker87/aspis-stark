@@ -1,0 +1,37 @@
+//! AIR description format, validator and constraint interpreter for the
+//! aspis-stark verifier. The byte format is specified in `AIR-FORMAT.md`.
+//!
+//! * [`validate`] checks a description at registration and returns its
+//!   static degree bound and CU ceiling.
+//! * [`register`] adds the registration rules of the proved scope (S1 to S7
+//!   and `config_ok128`, the Lean predicate `Config.ok128`).
+//! * [`view`] locates the sections of a registered description.
+//! * [`evaluate`] runs the constraint program on one set of inputs.
+//! * [`interface`] connects a description to the aspis-stark verifier core.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+pub mod air;
+pub mod cu;
+pub mod eval;
+pub mod field;
+pub mod format;
+pub mod interface;
+pub mod logup;
+pub mod ok128;
+pub mod poseidon;
+pub mod register;
+pub mod validate;
+
+#[cfg(feature = "builder")]
+pub mod builder;
+
+pub use air::{view, Air, Error};
+pub use eval::{combine, evaluate, run, Outputs};
+pub use field::F;
+pub use register::{config_ok128, register};
+pub use validate::{validate, Info};

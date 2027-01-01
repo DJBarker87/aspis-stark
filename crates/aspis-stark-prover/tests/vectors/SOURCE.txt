@@ -1,0 +1,10 @@
+Honest proofs of the generic prover (crates/aspis-stark-prover), for the verifier core and the program.
+
+Each directory holds air.bin (an AIR description that aspis_stark_air::register accepts), public.bin (the public-input buffer, one piece), proof.bin and trace.bin (trace file of src/trace.rs; the mask column is not in it). Verify with the Config of aspis_stark_air::interface::config_params, air_binding = Hash(SHA-256(air.bin)), the AIR interpreter as evaluator and the core's NoZk weights.
+
+fib-n12-b13    Fibonacci AIR of src/demo.rs, log_rows 12, log_blowup 13 (domain 2^25), 21 queries, initial values 2 and 3.
+chain-n10-b14  Poseidon2-24 hash chain AIR of src/demo.rs, log_rows 10, log_blowup 14 (domain 2^24), 21 queries, initial state 1000 + 17 i.
+
+Written by: ASPIS_STARK_WRITE_VECTORS=1 cargo test --release --test large vectors_verify
+Checked by tests/large.rs vectors_verify (register, accept, and reject a changed public input).
+The mask column and leaf salts come from the fixed seeds [n ^ b; 32] of tests/large.rs.

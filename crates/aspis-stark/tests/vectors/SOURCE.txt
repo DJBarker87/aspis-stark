@@ -1,0 +1,12 @@
+Honest proofs written by the generic prover (crates/aspis-stark-prover, commit
+0f5584f8f4f78b7df88e71d5b8f4588049083bdf) with aspis_stark_prover::air::prove_air on
+the Fibonacci AIR of aspis_stark_prover::demo::fib_air / fib_trace(n, 2, 3), salts
+SaltSeeds::from_seed(SHA-256, SHA-256("aspis-stark core test vector" || name)).
+
+  fib_n8_b8_q16       fib_air(8, 8, 16, zk = false)
+  fib_n8_b8_q16_mask  fib_air(8, 8, 16, zk = true), zero mask (demo::ZeroMask)
+  fib_n10_b6_q12      fib_air(10, 6, 12, zk = false)
+
+Each directory holds air.bin (the AIR description, AIR-FORMAT.md; its SHA-256 is the
+AirBinding hash), public.bin (three u32 LE: a0, b0, b[last]) and proof.bin.
+tests/vectors.rs checks them with a hand-written evaluator of the same constraints.

@@ -1,0 +1,146 @@
+//! The connection to the aspis-stark verifier core
+//! (`crates/aspis-stark/INTERFACE.md`, version 2).
+//!
+//! [`config_params`] reads every field of the core's `Config` from a
+//! registered description, and [`evaluate_pieces`] has the argument
+//! convention of `ConstraintEvaluator::evaluate`: public-input pieces,
+//! point-major claims, the sumcheck point and the challenges in transcript
+//! order. The trait implementation itself is a field-by-field copy of these
+//! values into the core's types:
+//!
+//! ```text
+//! impl ConstraintEvaluator for AirEvaluator<'_> {
+//!     fn evaluate(&self, _cfg, public, claims, point, challenges) -> Result<F, EvalError> {
+//!         aspis_stark_air::interface::evaluate_pieces(&self.air, public, claims, point, challenges)
+//!             .map_err(|_| EvalError)
+//!     }
+//! }
+//! ```
+//!
+//! with `Config { air_binding: AirBinding::Hash(sha256(description)), ..from config_params }`.
+
+use crate::air::{public_buffer_len, Air, Error};
+use crate::eval::evaluate;
+use crate::field::F;
+use crate::format::*;
+use alloc::vec::Vec;
+
+/// A row offset, as the core's `RowOffset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowOffset {
+    Current,
+    Next,
+    Xor(u32),
+}
+
+/// Every field of the core's `Config` except `air_binding`, which is
+/// `AirBinding::Hash(SHA-256 of the description)` for a registered AIR.
+#[derive(Clone, Copy, Debug)]
+pub struct ConfigParams<'a> {
+    pub log_rows: u32,
+    pub base_cols: usize,
+    pub c2_ext_cols: usize,
+    pub c1_ext_cols: usize,
+    pub points: [RowOffset; MAX_OPEN],
+    pub num_points: usize,
+    /// `tau[..log_rows / 2]` is the permutation; the rest is zero.
+    pub tau: [u8; (MAX_LOG_ROWS / 2) as usize],
+    pub pre_c2_challenges: usize,
+    pub post_c2_challenges: usize,
+    /// `Some(mask_col)` when the description enables zero knowledge.
+    pub zk_mask_col: Option<usize>,
+    pub sumcheck_degree: usize,
+    pub log_blowup: u32,
+    pub queries: usize,
+    pub query_blocks: usize,
+    pub query_draws: usize,
+    pub ood_points: usize,
+    pub ood_max_attempts: u8,
+    pub slot_nodes: [usize; 3],
+    pub fold_log_arity: [u32; 2],
+    pub magic: [u8; 8],
+    pub variant: u8,
+    pub seed_domain: &'a [u8],
+    pub opening_domain: &'a [u8],
+}
+
+/// The verifier parameters of a description that passed `validate`.
+pub fn config_params<'a>(air: &Air<'a>) -> ConfigParams<'a> {
+    let b = air.bytes;
+    let sh = air.sec_start[SEC_SHAPE];
+    let pr = air.sec_start[SEC_PROTOCOL];
+    let mut points = [RowOffset::Current; MAX_OPEN];
+    let mut o = 0usize;
+    while o < air.n_open as usize {
+        let kind = rd_u8(b, sh + SHAPE_FIXED + 5 * o);
+        let param = rd_u32(b, sh + SHAPE_FIXED + 1 + 5 * o);
+        points[o] = match kind {
+            OPEN_SUCCESSOR => RowOffset::Next,
+            OPEN_XOR => RowOffset::Xor(param),
+            _ => RowOffset::Current,
+        };
+        o += 1;
+    }
+    let mut tau = [0u8; (MAX_LOG_ROWS / 2) as usize];
+    let tau_at = sh + SHAPE_FIXED + 5 * air.n_open as usize;
+    let mut k = 0usize;
+    while k < (air.log_rows / 2) as usize {
+        tau[k] = rd_u8(b, tau_at + k);
+        k += 1;
+    }
+    let mut magic = [0u8; 8];
+    magic.copy_from_slice(&b[pr + 25..pr + 33]);
+    ConfigParams {
+        log_rows: air.log_rows,
+        base_cols: air.n_base as usize,
+        c2_ext_cols: air.n_c2 as usize,
+        c1_ext_cols: air.n_c1 as usize,
+        points,
+        num_points: air.n_open as usize,
+        tau,
+        pre_c2_challenges: air.pre_c2 as usize,
+        post_c2_challenges: air.post_c2 as usize,
+        zk_mask_col: if air.zk { Some(air.mask_col as usize) } else { None },
+        sumcheck_degree: air.sumcheck_degree as usize,
+        log_blowup: rd_u8(b, pr) as u32,
+        queries: rd_u8(b, pr + 1) as usize,
+        query_blocks: rd_u8(b, pr + 2) as usize,
+        query_draws: rd_u16(b, pr + 3) as usize,
+        ood_points: rd_u8(b, pr + 5) as usize,
+        ood_max_attempts: rd_u8(b, pr + 6),
+        slot_nodes: [
+            rd_u16(b, pr + 17) as usize,
+            rd_u16(b, pr + 19) as usize,
+            rd_u16(b, pr + 21) as usize,
+        ],
+        fold_log_arity: [rd_u8(b, pr + 23) as u32, rd_u8(b, pr + 24) as u32],
+        magic,
+        variant: rd_u8(b, pr + 33),
+        seed_domain: &b[air.seed_at..air.seed_at + air.seed_len],
+        opening_domain: &b[air.opening_at..air.opening_at + air.opening_len],
+    }
+}
+
+/// `ConstraintEvaluator::evaluate` for a registered description: the public
+/// input is the concatenation of `public` (section 2 of `AIR-FORMAT.md`).
+pub fn evaluate_pieces(air: &Air, public: &[&[u8]], claims: &[F], point: &[F], challenges: &[F]) -> Result<F, Error> {
+    if public.len() == 1 {
+        return evaluate(air, public[0], claims, point, challenges);
+    }
+    let mut total = 0usize;
+    let mut i = 0usize;
+    while i < public.len() {
+        total += public[i].len();
+        i += 1;
+    }
+    if total != public_buffer_len(air) {
+        return Err(Error::Input);
+    }
+    let mut buf: Vec<u8> = Vec::with_capacity(total);
+    i = 0;
+    while i < public.len() {
+        buf.extend_from_slice(public[i]);
+        i += 1;
+    }
+    evaluate(air, &buf, claims, point, challenges)
+}

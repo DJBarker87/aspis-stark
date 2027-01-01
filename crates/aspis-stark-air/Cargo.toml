@@ -1,0 +1,39 @@
+[package]
+name = "aspis-stark-air"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "AIR description format, validator and constraint interpreter for the aspis-stark verifier"
+
+# Standalone crate: it is not a member of the repository workspace.
+[workspace]
+
+[features]
+default = []
+# Builder library for writing AIR descriptions in Rust (std only).
+builder = ["std"]
+std = []
+
+[dependencies]
+solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31"] }
+
+[dev-dependencies]
+sha2 = "0.10"
+# The Poseidon2 reference permutation for the hash-chain test.
+solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31", "poseidon2"] }
+
+[[test]]
+name = "fib"
+required-features = ["builder"]
+
+[[test]]
+name = "poseidon_chain"
+required-features = ["builder"]
+
+[[test]]
+name = "negative"
+required-features = ["builder"]
+
+[[test]]
+name = "register"
+required-features = ["builder"]
