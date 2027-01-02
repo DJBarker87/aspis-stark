@@ -1,0 +1,59 @@
+import StarkGen.FiatShamir.Discharge.Headline
+import StarkGen.FiatShamir.Discharge.Certified
+import StarkGen.FiatShamir.Discharge.ByteBound
+import StarkGen.FiatShamir.Discharge.Modes
+import StarkGen.FiatShamir.Discharge.Registered128
+import StarkGen.FiatShamir.Discharge.Shipped
+import StarkGen.FiatShamir.Discharge.ChainBounds
+import StarkGen.FiatShamir.Discharge.PreimageBounds
+import StarkGen.FiatShamir.Discharge.RangeCheckBounds
+import StarkGen.FiatShamir.Discharge.ClaimBounds
+import StarkGen.FiatShamir.Discharge.AllowlistBounds
+import StarkGen.Bytecode.SeededModel
+import StarkGen.Bytecode.SeededFixedRequest
+import StarkGen.Bytecode.SeededWrapper
+import StarkGen.Bytecode.DeclaredZk.Weights
+import StarkGen.ProxProof
+open StarkGen.FiatShamir.Discharge
+#print axioms StarkGen.FiatShamir.Discharge.registered_proof_bound
+#print axioms StarkGen.FiatShamir.Discharge.registered_work_bound
+#print axioms StarkGen.FiatShamir.Discharge.Certified.per_proof
+#print axioms StarkGen.FiatShamir.Discharge.Rust.ordinary_bound
+#print axioms StarkGen.FiatShamir.Discharge.Rust.builtin_bound
+#print axioms StarkGen.FiatShamir.Discharge.Rust.declared_bound
+#print axioms StarkGen.FiatShamir.Discharge.Registered128.registered
+#print axioms StarkGen.FiatShamir.Discharge.Registered128.single
+#print axioms StarkGen.FiatShamir.Discharge.Registered128.capacity
+#print axioms StarkGen.FiatShamir.Discharge.registered128_iff
+#print axioms StarkGen.FiatShamir.Discharge.fibonacci128
+#print axioms StarkGen.FiatShamir.Discharge.payment128_v1
+#print axioms StarkGen.FiatShamir.Discharge.payment128_v2
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Chain.certified128
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Preimage.certified128
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.RangeCheck.certified128
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Claim.certified128
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Allowlist.certified128
+#print axioms StarkGen.FiatShamir.Discharge.Rust.fibonacci_bound
+#print axioms StarkGen.FiatShamir.Discharge.Rust.payment_bound
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Chain.per_proof
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Chain.work
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Preimage.per_proof
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Preimage.work
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.RangeCheck.per_proof
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.RangeCheck.work
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Claim.per_proof
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Claim.work
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Allowlist.per_proof
+#print axioms StarkGen.FiatShamir.Discharge.Fixtures.Allowlist.work
+#print axioms StarkGen.Zk.Prefix.Seeded.SourceModel.Variable.Requests.model
+#print axioms StarkGen.Zk.Prefix.Seeded.SourceModel.Variable.fixed_request
+#print axioms StarkGen.Zk.Prefix.Seeded.SourceModel.Variable.fresh_campaign
+#print axioms StarkGen.Bytecode.DeclaredZk.compact_zk
+#print axioms StarkGen.Bytecode.DeclaredZk.compact_air
+#print axioms StarkGen.Bytecode.DeclaredZk.compact_relation
+#print axioms StarkGen.Bytecode.DeclaredZk.compact_payment_bound
+#print axioms StarkGen.prox_of_johnson
+#print axioms StarkGen.prox_circle
+#print axioms StarkGen.prox_first
+#print axioms StarkGen.prox_second
+#print axioms StarkGen.v2_bch
