@@ -36,10 +36,10 @@ Verified against `proofs/v2/extract/tools.sha256`:
 
 | File | SHA-256 |
 |---|---|
-| `SolmathStark/Funs.lean` | `26111b90f3d4ddd0073c50fa251e6fb245c695c0e40f2cbba879e3c38ac09f1b` |
-| `SolmathStark/Types.lean` | `6e967eb2f58dde86206453ed71972565a5e8ca470b71f23b2eda7878f6e95cf3` |
-| `SolmathStark/FunsExternal_Template.lean` | `cdbcc56c3aa2abda7818836977698907b7f1b91f6d33ed1f36661d791f04fe17` |
-| `SolmathStark/TypesExternal_Template.lean` | `caaa32b21ff31f5a2981c1b29861cd3ed85b8116642a51f3e8eaabcc3551f824` |
+| `SolmathStark/Funs.lean` | `830a36d06ff76b81447be498e697ae3986b3cbf49435e15038eb5e8834f03cba` |
+| `SolmathStark/Types.lean` | `6783d2b1b00f1adfc22d0c78f4f83ca0c301d114fce7b4aae2132e9fbd7eb481` |
+| `SolmathStark/FunsExternal_Template.lean` | `bdafb5a70d092d592ad1d076c60c58ea3a0f00624bbf381958c42651f508b28c` |
+| `SolmathStark/TypesExternal_Template.lean` | `5c74ec20c29fdc9ac1850ff212aa32cea36f6b8bab25afe99f8df08ef1201e33` |
 
 ### `SolmathStarkAir` (`air`)
 
@@ -48,15 +48,15 @@ Verified against `proofs/v2/extract/tools.sha256`:
 | `SolmathStarkAir/Funs.lean` | `c0cfe796466432cfaf971582ce52440a274bdf4f76457e3386ea85b1e30c91c4` |
 | `SolmathStarkAir/Types.lean` | `c5be27044237c7a5ac3f28cd251aa6baf95cf4c528076c4c6fc4e00841e0317a` |
 | `SolmathStarkAir/FunsExternal_Template.lean` | `d65befc8bd1e855eb79a6ecb4b867180693d9815a70dd8a5f09b8115db30e8cc` |
-| `SolmathStarkAir/TypesExternal_Template.lean` | `eb0e574e15e5a22aeca7044fe9e12f535ff67139afe891e92be73dfbee21cdb2` |
+| `SolmathStarkAir/TypesExternal_Template.lean` | `78fc120090d81b3979ce6385747c74dcd8717b9c251a666fbddaf5fd2a27d8e7` |
 
 ### `SolmathStarkAirBuilder` (`air_builder`)
 
 | File | SHA-256 |
 |---|---|
-| `SolmathStarkAirBuilder/Funs.lean` | `d52d9e4bc42661853a425f3d3ccd9066c98d14f54f91edf7b2e2c1dbc3dd1b68` |
-| `SolmathStarkAirBuilder/Types.lean` | `ac31844fea4cb262c1d7db10f0b7217ff6ef86adfe7bc641ee21352d116a9d21` |
-| `SolmathStarkAirBuilder/FunsExternal_Template.lean` | `30fc488cb21159f396a5935dcefa5a5407ff8b98db32d85dbf36bd5c8b370e8d` |
+| `SolmathStarkAirBuilder/Funs.lean` | `c3c30925b612a4461a22833a60133faa8c3f589c55ba5572cd53a3175cd2a5fe` |
+| `SolmathStarkAirBuilder/Types.lean` | `1ae2ab186cb2cb2942839c94ea4af2e9a24d4ee0b067f61602a78a91bb223b5d` |
+| `SolmathStarkAirBuilder/FunsExternal_Template.lean` | `b85e0d78beabde4d17e7084ceda9510561bd643d10a8815cf9226a19bba5b719` |
 
 ### `SolmathStarkProver` (`prover`)
 
@@ -75,9 +75,9 @@ Both legacy slice overlays failed their source SHA-256 checks against the pinned
   - Extraction: Charon exit `0` (`3.41 s`, `224,796 KiB`, `0` swaps); Aeneas exit `0` (`3.90 s`, `302,016 KiB`, `0` swaps); zero external axioms.
   - Diff vs prior committed files: `Types.lean` adds `| ScopeDomains : air.Error` and updated source-line comments; `Funs.lean` updates source-line comments only (Lean definitions identical).
   - Updated committed digests:
-    - `SolmathStarkAirHeader/Types.lean`: `a214162ea5f8a8640d8c0b034594ac70f9c1ea83a4f32f504762f9f916f2ca02` (was `b4ddb873185cf6da59a5d283e44ee699e8c1eec8dcef5d486264b953b004f9c3`)
-    - `SolmathStarkAirHeader/Funs.lean`: `41638054a694a9f88b6e643eb2ee9f0b2d91a9d30d7104a8b87dc45683a5de6b` (was `473738a999ed8b9299553b22e373d1a79b48906ba7e03b9b294b5ccda055d23a`)
-  - Focused compile verification on Lean `4.36.0-rc2` (`MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=0`, `timeout 900`, `-j1`): `SolmathStarkAirHeader/Types.lean` exit `0` (`0.93 s`, `1,473,012 KiB`, `0` swaps), `SolmathStarkAirHeader/Funs.lean` exit `0` (`1.39 s`, `1,496,524 KiB`, `0` swaps), and unchanged `StarkGen/Translate/HeaderRefinement.lean` (`bede9a4197861ada49e264511bfe2531fd214742f18edb596e27eebad5ce9881`) exit `0` (`17.25 s`, `3,799,496 KiB`, `0` swaps). All four theorems (`valid_v2_flags_spec`, `formatOk_flags_agree`, `view_header_refines_directory`, `view_header_of_decodes_registered`) depend only on `[propext, Classical.choice, Quot.sound]`.
+    - `SolmathStarkAirHeader/Types.lean`: `ddf3d845ef6792cf690bbc154b509d145f6971ad627376558f7a9d48b6e92da3` (was `b4ddb873185cf6da59a5d283e44ee699e8c1eec8dcef5d486264b953b004f9c3`)
+    - `SolmathStarkAirHeader/Funs.lean`: `5c72d9734aee9d109b5d21c159eb8950ad4dbc14a747e5c4550491c702921e48` (was `473738a999ed8b9299553b22e373d1a79b48906ba7e03b9b294b5ccda055d23a`)
+  - Focused compile verification on Lean `4.36.0-rc2` (`MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=0`, `timeout 900`, `-j1`): `SolmathStarkAirHeader/Types.lean` exit `0` (`1.05 s`, `1,473,328 KiB`, `0` swaps), `SolmathStarkAirHeader/Funs.lean` exit `0` (`1.49 s`, `1,498,560 KiB`, `0` swaps), and unchanged `StarkGen/Translate/HeaderRefinement.lean` (`106a9c987c81f712c9fb7e030daf04508a5b6796b9adbb13e112854bc237c8f5`) exit `0` (`18.28 s`, `3,812,600 KiB`, `0` swaps). All four theorems (`valid_v2_flags_spec`, `formatOk_flags_agree`, `view_header_refines_directory`, `view_header_of_decodes_registered`) depend only on `[propext, Classical.choice, Quot.sound]`.
 - **`SolmathStarkOk128` (removed together with `overlay_ok128.py`):**
   - Extraction: Charon exit `0` (`2.31 s`, `226,228 KiB`, `0` swaps); Aeneas exit `0` (`10.42 s`, `1,139,832 KiB`, `0` swaps).
   - Regenerated digests (`Types.lean` `a8c8164528213da540d176eaba1fdd46b384912cd0e6b967643435d26eb64407`, `Funs.lean` `10b98ae9a88807cf44b28a7944dc1c732e538733179026592b32d06417a6aeaa`, plus `FunsExternal_Template.lean` `3034cb9beaa61966f843881899641b2d10431f73ca21fd74247c93778680b0ed`) differed from the stale committed files (`Types.lean` `af85a0cf8e6a080407753653346a796c8f33ed7a08eda5e3eab5421017e8f981`, `Funs.lean` `e1db8219303a5a12ab8d811b698238efee2ab47674c2cb8573132c5cf6002093`), and no module in this tree imports `SolmathStarkOk128` after removing `Ok128Refinement.lean`. Both files and `overlay_ok128.py` (`aeca54f5b51261862261bd635a40b240485cba92e9f9a57d220be98b3ca891ce`) were removed; full `ok128` translation (including `fits128`) is produced by `emit_all_crates.sh` target `stark`.
