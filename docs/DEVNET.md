@@ -8,8 +8,8 @@ All three programs are Loader V3 upgradeable deployments under authority `CVZJcA
 
 | Program | Status | Program ID | ProgramData | ELF bytes | ELF SHA-256 | Latest deploy/upgrade transaction (slot) |
 |---|---|---|---:|---:|---|---|
-| `solmath-stark-verifier` | Upgraded | `JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x` | `FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR` | 924,288 | `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6` | `KNDWPNSaUMdw4KLcuMQN8mWS7pQCDm751htV11hQimvovbK6sZacQGwhaknLqhcodFWSVoWLtbddF1hrdYYwpd1` (539741699) |
-| `solmath-stark-example-caller` | Upgraded | `5K3Gd8LNFLbBA2jEDhUB79utZPdwXkimE2Sa8375jEK` | `5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39` | 30,576 | `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426` | `2JN1KrmXkzUPgusapuJFgjerjycnHGSB5ds2CX5mSSsiYdaApUxmc7cxwRZqRYCLQx19k7nrkdKZCS5vETR3QHJq` (539742154) |
+| `solmath-stark-verifier` | Upgraded | `JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x` | `FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR` | 924,288 | `00d45d06954e9353f79e9c8e0349a5a28b0596f1c4662188f6212a831753f025` | `5gw8BqwjBmADa1qSMGD788uBB5YbQuAfFJCRurjzbMxsLk11zCU22HfMuGRLUAhwxWJ8WeoPbiDAnHSLhEiaHMHg` (539818684) |
+| `solmath-stark-example-caller` | Upgraded | `5K3Gd8LNFLbBA2jEDhUB79utZPdwXkimE2Sa8375jEK` | `5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39` | 30,576 | `c9f82c93fce95556f07e3a09dbe35fe94667b9049c1aa47cc376f9aae40c02db` | `sqCvu3YMDM5UtoWmn6r1KsYcj4sWe22RUr9jRR59NjJKDbjC8SSBAk9yeQAXiLLRRLF7D3ovvmKvUuPYpzAqebq` (539818098) |
 | `aspis-upload` | Reused | `6PYiup2nQ8CoYtRSYwzev4YX2t1n9ZY3wXEC7VYZx7Kk` | `D49x4vbZeAgw43GdDxbeKtxrMwbpakUN8eEmGuGr6gEM` | 19,512 | `cd59a36ca0425310b96e25a7908f2bdd6bb848af65ac9b324bcea10c7ac7071f` | Reused from Aspis V2 devnet |
 
 The upgrade authority is kept on devnet so that deployment SOL can be recovered by closing the programs later. Because the verifier program is upgradeable on devnet, AIR-account immutability on devnet rests on that upgrade authority (an immutable production deployment sets the upgrade authority to `None`).
@@ -47,6 +47,12 @@ The upgrade authority is kept on devnet so that deployment SOL can be recovered 
    - `solmath-stark-example-caller` extended for final ELF in tx `38s8SmgoUJbiFtYhnLV2R69uvyiejpYX3EADUkUtTqEtedscuCccjRse5Zdm8qi2xdXeREFE4mYhSAbQCAaiEyUD` (slot 539742138, 5,040 CU) and upgraded in place to the pinned reproducible ELF: 30,576 B (ProgramData truncated to 30,576 B), sha256 `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`, tx `2JN1KrmXkzUPgusapuJFgjerjycnHGSB5ds2CX5mSSsiYdaApUxmc7cxwRZqRYCLQx19k7nrkdKZCS5vETR3QHJq` (slot 539742154, 2,370 CU).
    - `aspis-upload` (`6PYiup2nQ8CoYtRSYwzev4YX2t1n9ZY3wXEC7VYZx7Kk`) unchanged (deployed 19,512 B binary remains wire-compatible; reproducible build from `7898c12bd83` verified at 22,040 B, sha256 `5f0829cb2fb8061f344734b614df163c20c457cc82d6d5a62a698fc8ac49507c`).
 
+6. **In-place renamed-tree upgrade** (rebuilt from public revision `ca148b7` in the recorded layout; same ELF sizes and semantics, updated crate/program names):
+   - Authority balance before upgrade: `10,097,463,017` lamports (`10.097463017` SOL).
+   - `solmath-stark-example-caller` upgraded in place (ProgramData `5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39`, `30,576` B, no extend needed): `30,576` B, sha256 `c9f82c93fce95556f07e3a09dbe35fe94667b9049c1aa47cc376f9aae40c02db`, tx `sqCvu3YMDM5UtoWmn6r1KsYcj4sWe22RUr9jRR59NjJKDbjC8SSBAk9yeQAXiLLRRLF7D3ovvmKvUuPYpzAqebq` (slot `539818098`, `2,370` CU), `185,000` lamports fees (buffer `71N7NWHrMzRXv5g4uP8iKSmzeX6hV73cnUZFYLdeR7aG` rent `79,158,075` lamports refunded atomically; authority balance after caller upgrade: `10,097,278,017` lamports).
+   - `solmath-stark-verifier` upgraded in place (ProgramData `FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR`, `924,288` B, no extend needed): `924,288` B, sha256 `00d45d06954e9353f79e9c8e0349a5a28b0596f1c4662188f6212a831753f025`, tx `5gw8BqwjBmADa1qSMGD788uBB5YbQuAfFJCRurjzbMxsLk11zCU22HfMuGRLUAhwxWJ8WeoPbiDAnHSLhEiaHMHg` (slot `539818684`, `2,370` CU), `5,150,000` lamports fees (buffer `BNzpr31GXGicH2tZ6E4NmKvWJ4nWcusRcQjB21cUHZNA` rent `2,380,466,475` lamports refunded atomically; authority balance after verifier upgrade: `10,092,128,017` lamports).
+   - `aspis-upload` (`6PYiup2nQ8CoYtRSYwzev4YX2t1n9ZY3wXEC7VYZx7Kk`) unchanged.
+
 ### Deployed-binary verification
 
 Both deployed programs were dumped from devnet and compared byte-for-byte against the built ELFs:
@@ -60,8 +66,8 @@ shasum -a 256 solmath_stark_example_caller.so dumped_caller.so
 
 Results (bit-identical via `cmp -s`):
 
-- `solmath_stark_verifier.so` / `dumped_verifier.so`: 924,288 bytes, SHA-256 `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`.
-- `solmath_stark_example_caller.so` / `dumped_caller.so`: 30,576 bytes, SHA-256 `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`.
+- `solmath_stark_verifier.so` / `dumped_verifier.so`: 924,288 bytes, SHA-256 `00d45d06954e9353f79e9c8e0349a5a28b0596f1c4662188f6212a831753f025`.
+- `solmath_stark_example_caller.so` / `dumped_caller.so`: 30,576 bytes, SHA-256 `c9f82c93fce95556f07e3a09dbe35fe94667b9049c1aa47cc376f9aae40c02db`.
 
 ## Build recipe
 
@@ -95,17 +101,72 @@ Cause:
 Exact reproducible build command (Linux x86_64, `solana-cargo-build-sbf 2.3.0`, Solana platform-tools `v1.57`): extract the git revision to a fixed canonical path (for example `/tmp/aspis-stark-build` or `/src` in a container) before building so local path dependencies receive identical Cargo metadata hashes:
 
 ```sh
-programs/solmath-stark-verifier/build-recorded-layout.sh 108b1ce \
-  programs/aspis-stark-verifier /tmp/aspis-stark-out/verifier
-programs/solmath-stark-verifier/build-recorded-layout.sh 108b1ce \
-  programs/aspis-stark-example-caller /tmp/aspis-stark-out/caller
+programs/solmath-stark-verifier/build-recorded-layout.sh ca148b7 \
+  programs/solmath-stark-verifier /tmp/aspis-stark-out/verifier
+programs/solmath-stark-verifier/build-recorded-layout.sh ca148b7 \
+  programs/solmath-stark-example-caller /tmp/aspis-stark-out/caller
 ```
 
-The script extracts the revision to `BUILD_DIR=/tmp/aspis-stark-build`, moves the workspace manifest and `Cargo.lock` into `aspis-stark-workspace/` (the layout of the deployed build, with each member naming that directory in `package.workspace`), and runs `cargo-build-sbf` with the profile variables above. Revision `108b1ce` holds the deployed sources (program directories `programs/aspis-stark-verifier` and `programs/aspis-stark-example-caller` at that revision). `aspis-upload` is its own workspace with its own `Cargo.lock`; `programs/solmath-stark-verifier/build-sbf.sh programs/aspis-upload <out>` reproduces the 22,040-byte build (`5f0829cb…`).
+The script extracts the revision to `BUILD_DIR=/tmp/aspis-stark-build`, moves the workspace manifest and `Cargo.lock` into `aspis-stark-workspace/` (the layout of the deployed build, with each member naming that directory in `package.workspace`), and runs `cargo-build-sbf` with the profile variables above. Revision `ca148b7` holds the current deployed sources (`00d45d06…f025` verifier, `c9f82c93…02db` caller); passing `108b1ce` with `programs/aspis-stark-verifier` and `programs/aspis-stark-example-caller` reproduces the prior slot-539741699 / slot-539742154 binaries (`2d070bf8…12c1c6` and `e82b98ce…9426`). `aspis-upload` is its own workspace with its own `Cargo.lock`; `programs/solmath-stark-verifier/build-sbf.sh programs/aspis-upload <out>` reproduces the 22,040-byte build (`5f0829cb…`).
 
 Passing the same fixed `BUILD_DIR` (with `--features harness-ids` when building the LiteSVM caller variant) reproduces the `.so` byte-for-byte regardless of `OUT_DIR`, `CARGO_TARGET_DIR`, or the caller's checkout path.
 
-## End-to-end client verification on devnet (post-upgrade, ELF `2d070bf8...`)
+## End-to-end client verification on devnet (post-upgrade, ELF `00d45d06...`)
+
+Run against upgraded `solmath-stark-verifier` (`00d45d06954e9353f79e9c8e0349a5a28b0596f1c4662188f6212a831753f025`, slot `539818684`) and `solmath-stark-example-caller` (`c9f82c93fce95556f07e3a09dbe35fe94667b9049c1aa47cc376f9aae40c02db`, slot `539818098`) with `solmath-stark-client` defaults (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
+
+### Fresh circuit registration
+
+One previously unregistered circuit (`fib_n10_b14_q19`, unmasked Fibonacci at `(n, b, q) = (10, 14, 19)`) was registered via `REGISTER_AIR`, and all pre-upgrade registered AIR accounts remained intact:
+
+| Circuit | `(n, b, q)` | Desc (B) | AIR ID (SHA-256) | AIR account | Stored ceiling | Devnet register CU | `REGISTER_AIR` signature (slot) | Staging close signature (slot) |
+|---|---|---:|---|---|---:|---:|---|---|
+| Fibonacci 1,024 (`b=14, q=19`) | `(10, 14, 19)` | 327 | `d193bdef542228e432e20c2cf20c396e63921d57f59851daec50a32899d82605` | `FZnhiQWWQVkyok3mqZpauCydz91YbS1o1t4Cx4J7q5Mt` | 581,090 | 111,820 | `5qJqYGLeRCmiGUfYyYuTSM24df5k8vzjwLEcnPbYaDwm98NHEFJv7Uwb3p9TWGh4zD1yK995GfyikbEy5tA3s9jE` (539818926) | `pwqi7YEVqkKFAQoguBdRuVacGkB787S5dQ5WyGHAwcViQHeaQkbT7X9kzy3GAHZBLxr1FCL9uLLTXRkX98ssxP5` (539818932) |
+
+### On-chain VERIFY table (post-upgrade, ELF `00d45d06...` + caller `c9f82c93...`)
+
+Eleven example-caller CPI verifications (`Bc6yb3WP9WeG3LaEPVYw1a9LxzLoTaD5gKxJ2MyKKdRo`, `count` incremented from `49` to `60`) plus one direct `VERIFY` transaction (`Fibonacci 1,024`) were executed on devnet, with every proof and public-input staging account closed and refunded:
+
+| Circuit | Source | Desc (B) | Proof (B) | Devnet tx CU | Devnet verifier CU | Caller CU | Prior devnet ver / tx CU (`2d070bf8...`) | Delta vs prior (ver / tx) | Verify signature (slot) | Close signature (slot, refund) |
+|---|---|---:|---:|---:|---:|---:|---|---|---|---:|
+| Fibonacci 1,024 (`d193bdef...`, fresh) | `SOURCE_INLINE` | 327 | 55,652 | 484,860 | 481,053 | 3,807 | — | — | `2efW8xJ96JWYwS69KEFXZmkUu8xBkEL8gdsBbUwqn7PqP2RjQT1heNT8tMPkfpCg1m9MGq4RBonWmkssM3wiFuHM` (539819002) | `2PY5QQ9ESdfUKefyN1yu2yM4sWxzyKNUb7sy1YJKudAZxq5q8ZpQfxtUrcfRTuTiufBYpDTFohFankWUF88ukC2h` (539819009, 143,633,500) |
+| Fibonacci 1,024 (`8cf34342...`) | `SOURCE_INLINE` | 327 | 58,796 | 498,775 | 494,955 | 3,820 | 494,139 / 497,959 | `+816` (+0.17%) / `+816` (+0.16%) | `4P8zTKceytAojxvejSR6a3MGtvK7cZE7J43K2CMxRrCSrqq4Vmds1CCqcJsUXhnd8db8YB5aVi1SEy19STTLM4mJ` (539819072) | `EseoqCsMZX4s9adwNEL7xhuRDpVtAbyscW59da5q3qzfRKxvxWpd4BmJsDL2YCARjSariNZEm46C8qDMJib7D2u` (539819091, 151,729,300) |
+| Fibonacci 1,024 (`8cf34342...`) | Direct `VERIFY` | 327 | 58,796 | 495,011 | 494,955 | — | — | — | `3vavsxHg8uw3jFEzDKvjzf2sCBNH7g66CU9dpbU3JnU9cLidWDDm9KFyZ1eHFEixevAL41HGTZhHq4JVQie8b3PY` (539819078) | Reused Fibonacci proof staging (closed in `EseoqCsM...`) |
+| Poseidon2 chain (`2644f1aa...`) | `SOURCE_INLINE` | 2,275 | 72,696 | 769,891 | 765,922 | 3,969 | 765,320 / 769,289 | `+602` (+0.08%) / `+602` (+0.08%) | `55DjJBWncWQoL8ZcEewPQVCFo4JZr9svvDv8j7oG4oB9oWHS1DZ7AwZAThEoftqYMoqyquAS5WsDRaRs3youaMmR` (539819236) | `3U15nzKBy3BBz4UpEs52xyXngPwToCrvBr9rkk1PDwDb7s2N6a8yT85i86co8doS22Yjkmjc7DG4ZrhtQbuR6p3s` (539819242, 187,521,800) |
+| `allowlist` default (`de5169ad...`) | `SOURCE_BOUND_INLINE` | 2,376 | 61,548 | 816,277 | 805,305 | 10,972 | 799,681 / 810,653 | `+5,624` (+0.70%) / `+5,624` (+0.69%) | `3foLnJzvgpqCeUiMWLheHv9CqRjdWzrULroxVCe5tUrG1iSeiLqm8Cbt5uNtHk4t46Na3Kbku6DRotcrHNv4Khqi` (539819326) | `2WQ72tWq5vwjQDNiNNzpVNCXb8FgofDMqnUAEw5LsB7kmWRzUXiocKzfbJP3gForwWsNj3tWNgmvvwfybgToFx6V` (539819352, 158,815,700) |
+| `allowlist` default (`de5169ad...`) | `SOURCE_BOUND_ACCOUNT` | 2,376 | 61,548 | 816,482 | 805,305 | 11,177 | 799,681 / 810,858 | `+5,624` (+0.70%) / `+5,624` (+0.69%) | `3AXgT12uQ6BctBo3RoSM6VKYerEbvYEc7JcjbMkexY57KUGkewUYGGXTu3wd7RxZxrfjApaRRiD9KfKQRLsBzcjP` (539819339) | Public closed `562DN2TJvFi4J5JUX1fyBVjRTLFt6avBGLi6jVufHfqdeMkXaNXMk6amimNz1ki2BuJ9rvELXwzrEZK66GWdarV7` (539819345, 525,300) |
+| `claim` default (`ed69f4d4...`) | `SOURCE_BOUND_INLINE` | 2,761 | 64,788 | 875,233 | 864,226 | 11,007 | 863,543 / 874,550 | `+683` (+0.08%) / `+683` (+0.08%) | `2SpMMQGTy6gh1mw8RRUZtTeDRVf4Mq4KhVPBiGLQDguLtrWdrvE31tuPDbsGchrVEcXMo6LL4nh4tExrNvtUpDxy` (539819443) | `2U37UrNaTCw8NPgsHwGEv3iqAZ9dPoCNEKR3mPy2XtyUMRKY8WWM2V5YPTZsXt9aREbcVovShe3ARe2W1bciW6px` (539819483, 167,158,700) |
+| `claim` default (`ed69f4d4...`) | `SOURCE_BOUND_ACCOUNT` | 2,761 | 64,788 | 875,438 | 864,226 | 11,212 | 863,543 / 874,755 | `+683` (+0.08%) / `+683` (+0.08%) | `63tZFHqiJMxaBo5PmchqdNSCghDvqabmotk9n3WnArWYkTpoTTaikFP8LVivM9ivVaAK7k4ZLqsZsia4512UbtKe` (539819456) | Public closed `5oivbKmG27XPgXE6AHREdrkJctC4sTeLzaQpU2LN7unwi2iTggntJdVknKbrweENQTZkoqCqFmeMHUM1iHFKKog` (539819462, 628,300) |
+| `preimage` default (`30bfb854...`) | `SOURCE_BOUND_INLINE` | 1,452 | 61,548 | 792,048 | 781,079 | 10,969 | 780,557 / 791,526 | `+522` (+0.07%) / `+522` (+0.07%) | `3tis9wk8qtu79ZxtkF9Q3tTmBPBU7ZL5QvQfmKdCDzDBR4ZBXT7Fz91sFtS5Ch1TR4XLbqezwCq6bTbRaTxufhkW` (539819566) | `5ce425kEbraYnxFeEPR893dFacHCh1vkYzmxUgoF7pvH1WHxEeJXcaTUthpaoxqQzgwTTTWDxxCTcRxEpSS1Ey8k` (539819593, 158,815,700) |
+| `preimage` default (`30bfb854...`) | `SOURCE_BOUND_ACCOUNT` | 1,452 | 61,548 | 792,253 | 781,079 | 11,174 | 780,557 / 791,731 | `+522` (+0.07%) / `+522` (+0.07%) | `2mYKVyyg4brM77KeFKadx9KLgT9eZUXcMBvRKnEDjjovCeTWrD6gH2DPVpviuqUQqkT2VN6WjwZRh4MuBKKLqQFh` (539819580) | Public closed `2cKy7m6Gs5Q294KqTBqAZmnwwoSSxBrzdhBC881Pr2d1F3QL6rwzvEAVAxW2VsVqADeDDLecurnFrppL9JYSww4W` (539819586, 525,300) |
+| `range_check` default (`3293f6bc...`) | `SOURCE_BOUND_INLINE` | 3,376 | 65,184 | 877,798 | 866,804 | 10,994 | 873,486 / 884,480 | `-6,682` (-0.77%) / `-6,682` (-0.76%) | `3L1Bk4HEFM8bF18oSiiPAiEWtcrGDZyvCposHQUYZLtGUaCua6NMkBUJR13L9StNzNcaxbpy7dTGA8rwMrfUyfUg` (539819717) | `2hvM8CDCx147kPTDgzmbUQPgaLeyMtWM8uPqARp4XNbWUFRPcza7YyTuf8p3qB2i4wDR6tVJoes6GchPBh8GdHL` (539819743, 168,178,400) |
+| `range_check` default (`3293f6bc...`) | `SOURCE_BOUND_ACCOUNT` | 3,376 | 65,184 | 878,003 | 866,804 | 11,199 | 873,486 / 884,685 | `-6,682` (-0.77%) / `-6,682` (-0.76%) | `5GDVzjtypTaZ4Fb2o1dTXTvUzkoS26WEktfc7CQ8i3q84kSoLeN3UhMjUqDSCNhzbpovpCpWZs8oxawwPFEST6qo` (539819730) | Public closed `29S9fCCQprrwVc5PQKahYo1wWu4Dmga76DbMARLtrqjFx7UDfLdRMcgZJNdsvV2W8T4EsRLQU1KJsdwrux24fLg3` (539819736, 545,900) |
+
+Compute-unit comparison with ELF `2d070bf8...` + caller `e82b98ce...`:
+
+- Caller CU is identical (`0` CU delta) on every path (`3,820`, `3,969`, `10,972`, `11,177`, `11,007`, `11,212`, `10,969`, `11,174`, `10,994`, `11,199`).
+- The two verifier deltas exceeding 0.5% (`allowlist` `+5,624` CU / `+0.70%` and `range_check` `-6,682` CU / `-0.77%`) come solely from different prover seeds altering Fiat-Shamir query positions and deduplicated Merkle multiproof sibling counts: replaying the exact same proof bytes in LiteSVM against the pre-upgrade dumped ELF (`2d070bf8...`) and the upgraded ELF (`00d45d06...`) yields a `0` CU difference (`fib_1024`: `495,011` vs `495,011`; `allowlist`: `805,361` vs `805,361`; `range_check`: `866,860` vs `866,860`).
+
+### On-chain refusals (post-upgrade, ELF `00d45d06...` + caller `c9f82c93...`)
+
+Four refusal cases were executed on chain with preflight skipped, leaving record `Bc6yb3WP9WeG3LaEPVYw1a9LxzLoTaD5gKxJ2MyKKdRo` unchanged and refunding every staging buffer:
+
+| Refusal case | Instruction | Error | Custom code | Devnet CU | Refusal signature (slot) | State created/changed | Staging close signature (slot, refund) |
+|---|---|---|---|---:|---|---|---|
+| Tampered proof bytes (1 bit flipped in staged Fibonacci proof) | `CALLER CHECK -> VERIFY` | `Parse` | `0x200` | 429,793 | `3dnjnxusKXhNUS4JErBZS1n3JPwD736YrFf8GK5WVTCvDsHXQ9MocmVWeYHbojKpYUWyS1SqrohF6bhi6HCLyEgH` (539819147) | Record unchanged | `2fADqNNEfLHR2DwvD14QAmUuK5JZFWGPsr6MJNY7iwCDbuASJijnVSqyvTMkFu5qUbgsoUmcwS6wva9MQmPYvNCR` (539819154, 151,729,300) |
+| B1 unauthorized record overwrite (ephemeral 0-SOL signer targeting authority record) | `CALLER CHECK` | `MissingRequiredSignature` | — (runtime) | 1,337 | `i7wfdxoPq46whXcUwN3qe5jTzkV9H7X4WnmzGV5rmrTRKVENQnertJh8GegNuySdr5XgLabwW6SQVAAicMvpSKG` (539819084) | Record unchanged | Reused Fibonacci proof staging (closed in `EseoqCsM...`) |
+| F3 `WrongBound` (`claim` proof bound to authority, other recipient passed) | `CALLER CHECK` (`SOURCE_BOUND_INLINE`) | `WrongBound` | `0x53544b07` | 8,563 | `3wuBYumnKPUm2DzakSjRjf8DgniTMT9BAYwTLxwSh83d8VeTCafGNoxFzVxWdFPSLSP8c9pq7jWvu77VcKcLb3wY` (539819468) | Record unchanged | Reused `claim` proof staging (closed in `2U37UrNa...`) |
+| Tampered bound (`claim` proof for authority verified with other recipient's public input) | `CALLER CHECK -> VERIFY` | `Semantic` | `0x201` | 234,438 | `4Bbk44vwBYzpr8uATAYD3yk4cmNesLpyJA4WDpXZ2SnB5aSWSTwR8pTSTDxThJeZXBuDsj4x2SkDQArdQzWWMdvg` (539819475) | Record unchanged | Reused `claim` proof staging (closed in `2U37UrNa...`) |
+
+### Authority balance summary (renamed-tree upgrade `ca148b7`)
+
+- Authority `CVZJcAv97von8njTJSyLVQ9X33NAKQYbEXFKnAYvst9t` before upgrade: `10,097,463,017` lamports (`10.097463017` SOL).
+- Authority after caller upgrade: `10,097,278,017` lamports (`-185,000` lamports fees; buffer rent refunded atomically).
+- Authority after verifier upgrade: `10,092,128,017` lamports (`-5,150,000` lamports fees; buffer rent refunded atomically).
+- Authority after fresh AIR registration, 12 VERIFY flows, 4 refusals, and all staging closes: `10,088,121,592` lamports (`10.088121592` SOL; `0` open buffers).
+- Net delta: `-9,341,425` lamports (`0.009341425` SOL: upgrade fees, 1 permanent `327`-byte AIR account `FZnhiQWWQVkyok3mqZpauCydz91YbS1o1t4Cx4J7q5Mt`, and verification transaction fees; all deploy buffers and staging accounts closed and refunded in full).
+
+## End-to-end client verification on devnet (historical, ELF `2d070bf8...`)
 
 Run against upgraded `solmath-stark-verifier` (`2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`, slot 539741699) and `solmath-stark-example-caller` (`e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`, slot 539742154) with `solmath-stark-client` defaults (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
 
