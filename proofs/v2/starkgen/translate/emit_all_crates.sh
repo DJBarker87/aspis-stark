@@ -19,9 +19,19 @@ fi
 
 : "${ASPIS_TOOLS_BIN:?set ASPIS_TOOLS_BIN to the pinned charon/aeneas bin directory}"
 mkdir -p "$WORK"
-# Workspace manifest relative to REPO, and the pinned tool hashes (both overridable).
-MANIFEST=${MANIFEST:-Cargo.toml}
+# Pinned tool hashes, and the source tree Charon reads: by default stage.sh copies the clone to
+# BUILD_DIR (default /tmp/aspis-stark-build) in the layout the committed translation was made in,
+# so the generated files match the committed header slice and the recorded digests byte for byte;
+# LAYOUT=repository translates REPO in place with its own Cargo.toml instead.
 TOOLS_SHA256=${TOOLS_SHA256:-$REPO/proofs/v2/starkgen/translate/tools.sha256}
+if [[ ${LAYOUT:-recorded} == recorded ]]; then
+    SRC=${BUILD_DIR:-/tmp/aspis-stark-build}
+    bash "$REPO/proofs/v2/starkgen/translate/stage.sh" "$REPO" "$SRC"
+    MANIFEST=aspis-stark-workspace/Cargo.toml
+else
+    SRC=$REPO
+    MANIFEST=Cargo.toml
+fi
 
 (cd "$ASPIS_TOOLS_BIN" && sha256sum charon charon-driver aeneas) >"$WORK/tools.sha256"
 diff -u "$TOOLS_SHA256" "$WORK/tools.sha256"
@@ -47,7 +57,7 @@ for target in "$@"; do
     echo "=== target: $target ==="
     echo "aeneas_before: $(pgrep -u "$USER" -x aeneas || echo none)"
 
-    cd "$REPO"
+    cd "$SRC"
     case "$target" in
         stark)
             NS=SolmathStark
