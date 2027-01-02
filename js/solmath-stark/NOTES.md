@@ -2,7 +2,7 @@
 
 ## Requests to Rust crates
 
-1. **`crates/solmath-stark-prover`**: make `wasm32-unknown-unknown` a first-class target directly in the prover crate by gating `std::time::Instant` (zero-duration shim on `wasm32`) and `poly::par_ranges` (sequential on `wasm32`, optional `rayon` feature for wasm threads). This lets `crates/solmath-stark-wasm` depend directly on `solmath-stark-prover` and retire the `crates/solmath-stark-wasm/portable/` source-assembly wrapper.
+1. **`crates/solmath-stark-prover`**: make `wasm32-unknown-unknown` a first-class target directly in the prover crate by gating `std::time::Instant` (zero-duration shim on `wasm32`) and `poly::par_ranges` (sequential on `wasm32`, optional `rayon` feature for wasm threads). This lets `crates/solmath-stark-wasm` depend directly on `solmath-stark-prover` and retire the `crates/solmath-stark-wasm/portable/` source-assembly wrapper (no longer present in this repository).
 2. **`crates/solmath-stark-air` / `programs/solmath-stark-verifier`**: export `verify_ceiling` and `config_from_air` from a shared non-program crate so `crates/solmath-stark-wasm` does not pull `ceiling.rs` by relative `#[path]`.
 3. **`crates/solmath-stark-explain` and `crates/solmath-stark-circuit`**: keep their library targets free of `std::time::Instant` and filesystem I/O so `crates/solmath-stark-wasm` can expose `explainProof`, `explainDescription`, and circuit compilation/cost-report passthroughs on `wasm32-unknown-unknown` when those crates merge into the workspace.
 4. **`programs/solmath-stark-example-caller`**: keep `SOURCE_INLINE = 2` (from `solmath-stark-client`) alongside `SOURCE_FIB = 0` and `SOURCE_ACCOUNT = 1` so arbitrary short public inputs verify in one transaction without a separate public-input staging account.

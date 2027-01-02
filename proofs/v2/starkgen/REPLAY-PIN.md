@@ -1,14 +1,14 @@
-# Lean Replay Record (`aspis-stark-pinlean`)
+# Lean Replay Record
 
 Clean replay of the merged `proofs/v2/starkgen` Lean tree in an empty workspace object directory on `BUILD_HOST`.
 
 ## 1. Source Revision and Toolchain
 
-- Base pin: `archive/aspis-stark-pin2` (`7898c12bd83`)
-- Merged branches (in order, zero merge conflicts, zero changes outside `proofs/`):
-  1. `archive/aspis-stark-bytecode` (`3b620a98fab`) -> merge commit `a3b7c7b2085`
-  2. `archive/aspis-stark-declzk` (`ba13c03516e`) -> merge commit `fd92b188a45`
-  3. `archive/aspis-stark-fs-audit` (`a8fc04689e6`) -> merge commit `1a5c5de36a0`
+- Base pin: revision `7898c12bd83`
+- Merged revisions (in order, zero merge conflicts, zero changes outside `proofs/`):
+  1. `3b620a98fab` -> merge commit `a3b7c7b2085`
+  2. `ba13c03516e` -> merge commit `fd92b188a45`
+  3. `a8fc04689e6` -> merge commit `1a5c5de36a0`
 - Replayed source commit: `1a5c5de36a076466d55e932996b9c85372577b65`
 - Lean toolchain: `Lean (version 4.36.0-rc2, x86_64-unknown-linux-gnu, commit b35cb10cf2ced51a2fd1880cfdbf75c71ab7a35a, Release)`
 - Read-only dependencies (`LEAN_PATH` tail): pinned Aeneas Lean backend (`0d21a9ec7bbb`), Mathlib (`9d581dfff2e4`), and packages under `$AENEAS_LEAN/.lake/packages/*/.lake/build/lib/lean`.
@@ -27,7 +27,7 @@ systemd-run --user --scope -q \
   -R src -o lib/<target>.olean src/<target>.lean
 ```
 
-Workspace `src/` layout: `proofs/v2/lean436/` (excluding `Priv/`), `proofs/v2/lean436/Priv/P10/Secret.lean` at `src/P10/Secret.lean`, `proofs/v2/bchlink/vendor/{ArkLib,CompPoly}`, `proofs/v2/starkgen/StarkGen/`, and `proofs/v2/starkgen/translate/{SolmathStarkAirHeader,SolmathStarkOk128}`.
+Workspace `src/` layout: `proofs/v2/lean436/` (excluding `Priv/`), `proofs/v2/lean436/Priv/P10/Secret.lean` at `src/P10/Secret.lean`, `proofs/v2/bchlink/vendor/{ArkLib,CompPoly}`, `proofs/v2/starkgen/StarkGen/`, and `proofs/v2/starkgen/translate/{SolmathStarkAirHeader,SolmathStarkOk128}`. `proofs/v2/starkgen/workspace.sh` assembles this layout (without the since-removed `SolmathStarkOk128`) from an aspisZK checkout.
 
 ## 3. Counts, Timings, and Memory
 
@@ -44,7 +44,7 @@ Slowest passing modules: `StarkGen/Bytecode/SeededMiddle.lean` (`128.37 s`, `4,0
 
 ### Standalone Failed Module
 
-`StarkGen/Translate/Ok128Refinement.lean` (SHA-256 `3fb6ff52a76c36d30b0879298d260b330bec51420e6bf46cdee2cec37d0d3d0d`, inherited from `archive/aspis-stark-pin2` via `56b339c497a`, not imported by any other module) exited `1` in `46.33 s` (`4,041,536 KiB` peak RSS, `0` swaps). First error verbatim:
+`StarkGen/Translate/Ok128Refinement.lean` (SHA-256 `3fb6ff52a76c36d30b0879298d260b330bec51420e6bf46cdee2cec37d0d3d0d`, inherited from revision `7898c12bd83` via `56b339c497a`, not imported by any other module) exited `1` in `46.33 s` (`4,041,536 KiB` peak RSS, `0` swaps). First error verbatim:
 
 ```text
 src/StarkGen/Translate/Ok128Refinement.lean:1211:8: error: unsolved goals

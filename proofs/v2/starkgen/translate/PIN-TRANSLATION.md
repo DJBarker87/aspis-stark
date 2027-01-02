@@ -5,7 +5,7 @@ Source commit: `57e5c80ef55` (updated `stark` and `air` for `fits128`; `air_buil
 
 ## Pinned Toolchain
 
-Verified against `proofs/v2/extract/tools.sha256`:
+Verified against `proofs/v2/starkgen/translate/tools.sha256`:
 
 - `charon 0.1.315` (`57aa2359bb3e9a84480f7e4802dcdc700ef05709de30ec0eb97581b3f9c5f851`)
 - `charon-driver` (`6a6552bce70d59e041fb96a67c08294377ef16d3f77a7876fea7f1250ee37845`)
@@ -32,6 +32,10 @@ Verified against `proofs/v2/extract/tools.sha256`:
 
 ## Generated Lean SHA-256 Digests (Not Committed)
 
+Reproduction: `ASPIS_TOOLS_BIN=<pinned bin directory> bash proofs/v2/starkgen/translate/emit_all_crates.sh <clone> <work_dir>` (and `emit_slices.sh <clone> <work_dir> air_header` for the committed header slice). By default the scripts copy the tracked sources to `/tmp/aspis-stark-build` with `stage.sh` in the layout these digests were produced in. Two such runs from a clone of this repository produced the digests below byte for byte, and the header slice equals the committed `SolmathStarkAirHeader` files.
+
+The `air` and `prover` outputs record the absolute source path of items from another workspace member (`solmath-stark`, and for `prover` also `solmath-stark-air`), because the members lie outside the directory of the workspace manifest; `stark`, `air_builder` and the header slice reference only their own crate. Their digests therefore depend on the build directory. A run with a different `BUILD_DIR` gave different `air` and `prover` digests and identical files after replacing the build directory prefix; the other digests were unchanged. The earlier `air` and `prover` digests of this table were produced in the source repository checkout, whose path is not recorded, and no clone reproduces them; they are replaced by the `/tmp/aspis-stark-build` digests. The Lean definitions and the statistics in the table above are unchanged.
+
 ### `SolmathStark` (`stark`)
 
 | File | SHA-256 |
@@ -45,9 +49,9 @@ Verified against `proofs/v2/extract/tools.sha256`:
 
 | File | SHA-256 |
 |---|---|
-| `SolmathStarkAir/Funs.lean` | `c0cfe796466432cfaf971582ce52440a274bdf4f76457e3386ea85b1e30c91c4` |
-| `SolmathStarkAir/Types.lean` | `c5be27044237c7a5ac3f28cd251aa6baf95cf4c528076c4c6fc4e00841e0317a` |
-| `SolmathStarkAir/FunsExternal_Template.lean` | `d65befc8bd1e855eb79a6ecb4b867180693d9815a70dd8a5f09b8115db30e8cc` |
+| `SolmathStarkAir/Funs.lean` | `0eedb9886bf888b8452783e6354b9297cabf2427c2b320fc278d262ed595ddb4` |
+| `SolmathStarkAir/Types.lean` | `e5669190d3cc93456d619cc298639448127cce83955f19898af2b48648b211ee` |
+| `SolmathStarkAir/FunsExternal_Template.lean` | `6629be03a29ffbbf63ed16993a86058025a3015152e4966a9381274a193c0b7e` |
 | `SolmathStarkAir/TypesExternal_Template.lean` | `78fc120090d81b3979ce6385747c74dcd8717b9c251a666fbddaf5fd2a27d8e7` |
 
 ### `SolmathStarkAirBuilder` (`air_builder`)
@@ -62,10 +66,10 @@ Verified against `proofs/v2/extract/tools.sha256`:
 
 | File | SHA-256 |
 |---|---|
-| `SolmathStarkProver/Funs.lean` | `d39df25c1826d722244ba6ea35847e90985ecc7cedb298cd3add1d7a22ff86e7` |
-| `SolmathStarkProver/Types.lean` | `b66d49eee370a3f0fb41969c446b69387870b971f873047a1ed4e1fee675b302` |
-| `SolmathStarkProver/FunsExternal_Template.lean` | `030e54e1de2f9257498aae4c5cf806a0d2088ab297517bad4ed15925937fb7c6` |
-| `SolmathStarkProver/TypesExternal_Template.lean` | `5f53a0ecc30f5aff81fadec8d6c78d0594132175c8e8a20b8e1de02ee3c2e962` |
+| `SolmathStarkProver/Funs.lean` | `950141abd210142ac7b14edb855214b0a9a849cb2af1db24a69164e34f9f216d` |
+| `SolmathStarkProver/Types.lean` | `4ee59dca53f21a7463f033f98fd24e845cf3f56cfa311eef764d737cda8b33e5` |
+| `SolmathStarkProver/FunsExternal_Template.lean` | `de22a29362732a34fdb4e9d7fed1f8721f12226310b317d08b0641c7efb54a07` |
+| `SolmathStarkProver/TypesExternal_Template.lean` | `ea0a597346498ea3637e946e45de0366f5591f0668ba4792159cb4564d4ce7f1` |
 
 ## Committed Slice Verification Against Pinned Source (2027-01-02)
 
