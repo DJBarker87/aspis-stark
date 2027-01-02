@@ -64,16 +64,12 @@ pub struct ConfigParams<'a> {
     pub opening_domain: &'a [u8],
 }
 
-/// The verifier parameters of a description that passed `validate`.
-pub fn config_params<'a>(air: &Air<'a>) -> ConfigParams<'a> {
-    let b = air.bytes;
-    let sh = air.sec_start[SEC_SHAPE];
-    let pr = air.sec_start[SEC_PROTOCOL];
+fn read_open_points(b: &[u8], at: usize, n_open: usize) -> [RowOffset; MAX_OPEN] {
     let mut points = [RowOffset::Current; MAX_OPEN];
     let mut o = 0usize;
-    while o < air.n_open as usize {
-        let kind = rd_u8(b, sh + SHAPE_FIXED + 5 * o);
-        let param = rd_u32(b, sh + SHAPE_FIXED + 1 + 5 * o);
+    while o < n_open {
+        let kind = rd_u8(b, at + 5 * o);
+        let param = rd_u32(b, at + 1 + 5 * o);
         points[o] = match kind {
             OPEN_SUCCESSOR => RowOffset::Next,
             OPEN_XOR => RowOffset::Xor(param),
@@ -81,22 +77,86 @@ pub fn config_params<'a>(air: &Air<'a>) -> ConfigParams<'a> {
         };
         o += 1;
     }
+    points
+}
+
+fn read_tau(b: &[u8], at: usize, n_digits: usize) -> [u8; (MAX_LOG_ROWS / 2) as usize] {
     let mut tau = [0u8; (MAX_LOG_ROWS / 2) as usize];
-    let tau_at = sh + SHAPE_FIXED + 5 * air.n_open as usize;
     let mut k = 0usize;
-    while k < (air.log_rows / 2) as usize {
-        tau[k] = rd_u8(b, tau_at + k);
+    while k < n_digits {
+        tau[k] = rd_u8(b, at + k);
         k += 1;
     }
-    let mut magic = [0u8; 8];
-    magic.copy_from_slice(&b[pr + 25..pr + 33]);
+    tau
+}
+
+fn read_magic(b: &[u8], at: usize) -> [u8; 8] {
+    [
+        b[at],
+        b[at + 1],
+        b[at + 2],
+        b[at + 3],
+        b[at + 4],
+        b[at + 5],
+        b[at + 6],
+        b[at + 7],
+    ]
+}
+
+fn read_stark_points(
+    b: &[u8],
+    at: usize,
+    n_open: usize,
+) -> [aspis_stark::RowOffset; aspis_stark::config::MAX_POINTS] {
+    let limit = if n_open < aspis_stark::config::MAX_POINTS {
+        n_open
+    } else {
+        aspis_stark::config::MAX_POINTS
+    };
+    let mut points = [aspis_stark::RowOffset::Current; aspis_stark::config::MAX_POINTS];
+    let mut i = 0usize;
+    while i < limit {
+        let kind = rd_u8(b, at + 5 * i);
+        let param = rd_u32(b, at + 1 + 5 * i);
+        points[i] = match kind {
+            OPEN_SUCCESSOR => aspis_stark::RowOffset::Next,
+            OPEN_XOR => aspis_stark::RowOffset::Xor(param),
+            _ => aspis_stark::RowOffset::Current,
+        };
+        i += 1;
+    }
+    points
+}
+
+fn copy_stark_tau(
+    src: &[u8; (MAX_LOG_ROWS / 2) as usize],
+) -> [u8; aspis_stark::config::MAX_DIGITS] {
+    let mut tau = [0u8; aspis_stark::config::MAX_DIGITS];
+    let mut i = 0usize;
+    while i < aspis_stark::config::MAX_DIGITS {
+        tau[i] = src[i];
+        i += 1;
+    }
+    tau
+}
+
+/// The verifier parameters of a description that passed `validate`.
+pub fn config_params<'a>(air: &Air<'a>) -> ConfigParams<'a> {
+    let b = air.bytes;
+    let sh = air.sec_start[SEC_SHAPE];
+    let pr = air.sec_start[SEC_PROTOCOL];
+    let n_open = air.n_open as usize;
+    let n_digits = (air.log_rows / 2) as usize;
+    let points = read_open_points(b, sh + SHAPE_FIXED, n_open);
+    let tau = read_tau(b, sh + SHAPE_FIXED + 5 * n_open, n_digits);
+    let magic = read_magic(b, pr + 25);
     ConfigParams {
         log_rows: air.log_rows,
         base_cols: air.n_base as usize,
         c2_ext_cols: air.n_c2 as usize,
         c1_ext_cols: air.n_c1 as usize,
         points,
-        num_points: air.n_open as usize,
+        num_points: n_open,
         tau,
         pre_c2_challenges: air.pre_c2 as usize,
         post_c2_challenges: air.post_c2 as usize,
@@ -119,6 +179,17 @@ pub fn config_params<'a>(air: &Air<'a>) -> ConfigParams<'a> {
         seed_domain: &b[air.seed_at..air.seed_at + air.seed_len],
         opening_domain: &b[air.opening_at..air.opening_at + air.opening_len],
     }
+}
+
+/// Flat-buffer entry point equivalent to [`evaluate_pieces`] on pre-concatenated public inputs.
+pub fn evaluate_flat(
+    air: &Air,
+    public: &[u8],
+    claims: &[F],
+    point: &[F],
+    challenges: &[F],
+) -> Result<F, Error> {
+    evaluate(air, public, claims, point, challenges)
 }
 
 /// `ConstraintEvaluator::evaluate` for a registered description: the public
@@ -145,26 +216,126 @@ pub fn evaluate_pieces(air: &Air, public: &[&[u8]], claims: &[F], point: &[F], c
     evaluate(air, &buf, claims, point, challenges)
 }
 
+fn read_stark_point_at(
+    b: &[u8],
+    at: usize,
+    n_open: usize,
+    idx: usize,
+) -> aspis_stark::RowOffset {
+    if idx < n_open {
+        let kind = rd_u8(b, at + 5 * idx);
+        let param = rd_u32(b, at + 1 + 5 * idx);
+        match kind {
+            OPEN_SUCCESSOR => aspis_stark::RowOffset::Next,
+            OPEN_XOR => aspis_stark::RowOffset::Xor(param),
+            _ => aspis_stark::RowOffset::Current,
+        }
+    } else {
+        aspis_stark::RowOffset::Current
+    }
+}
+
+fn read_stark_tau(
+    b: &[u8],
+    at: usize,
+    n_digits: usize,
+) -> [u8; aspis_stark::config::MAX_DIGITS] {
+    let mut tau = [0u8; aspis_stark::config::MAX_DIGITS];
+    let limit = if n_digits < aspis_stark::config::MAX_DIGITS {
+        n_digits
+    } else {
+        aspis_stark::config::MAX_DIGITS
+    };
+    let mut k = 0usize;
+    while k < limit {
+        tau[k] = rd_u8(b, at + k);
+        k += 1;
+    }
+    tau
+}
+
+/// The seed and opening domain byte slices of a valid description.
+#[inline(always)]
+pub fn air_domains<'a>(air: &Air<'a>) -> (&'a [u8], &'a [u8]) {
+    let b = air.bytes;
+    (
+        &b[air.seed_at..air.seed_at + air.seed_len],
+        &b[air.opening_at..air.opening_at + air.opening_len],
+    )
+}
+
+/// Borrow-free verifier configuration metadata of a valid description,
+/// constructed directly without building `ConfigParams` or `Config`.
+pub fn stark_config_meta(
+    air: &Air,
+    air_binding: aspis_stark::AirBinding,
+) -> aspis_stark::ConfigMeta {
+    let b = air.bytes;
+    let sh = air.sec_start[SEC_SHAPE];
+    let pr = air.sec_start[SEC_PROTOCOL];
+    let n_open = air.n_open as usize;
+    let n_digits = (air.log_rows / 2) as usize;
+    let pts_at = sh + SHAPE_FIXED;
+    let p0 = read_stark_point_at(b, pts_at, n_open, 0);
+    let p1 = read_stark_point_at(b, pts_at, n_open, 1);
+    let p2 = read_stark_point_at(b, pts_at, n_open, 2);
+    let p3 = read_stark_point_at(b, pts_at, n_open, 3);
+    let tau = read_stark_tau(b, pts_at + 5 * n_open, n_digits);
+    let magic = read_magic(b, pr + 25);
+    let zk = if air.zk {
+        Some(aspis_stark::ZkLayout { mask_col: air.mask_col as usize })
+    } else {
+        None
+    };
+    aspis_stark::ConfigMeta {
+        log_rows: air.log_rows,
+        base_cols: air.n_base as usize,
+        c2_ext_cols: air.n_c2 as usize,
+        c1_ext_cols: air.n_c1 as usize,
+        p0,
+        p1,
+        p2,
+        p3,
+        num_points: n_open,
+        tau,
+        pre_c2_challenges: air.pre_c2 as usize,
+        post_c2_challenges: air.post_c2 as usize,
+        zk,
+        sumcheck_degree: air.sumcheck_degree as usize,
+        log_blowup: rd_u8(b, pr) as u32,
+        queries: rd_u8(b, pr + 1) as usize,
+        query_blocks: rd_u8(b, pr + 2) as usize,
+        query_draws: rd_u16(b, pr + 3) as usize,
+        ood_points: rd_u8(b, pr + 5) as usize,
+        ood_max_attempts: rd_u8(b, pr + 6),
+        slot_nodes: [
+            rd_u16(b, pr + 17) as usize,
+            rd_u16(b, pr + 19) as usize,
+            rd_u16(b, pr + 21) as usize,
+        ],
+        fold_log_arity: [rd_u8(b, pr + 23) as u32, rd_u8(b, pr + 24) as u32],
+        magic,
+        variant: rd_u8(b, pr + 33),
+        air_binding,
+    }
+}
+
 /// The core's verifier configuration of a valid description, with the
 /// binding mode chosen by the caller (`AirBinding::Hash(sha256(description))`
 /// on chain, `AirBinding::None` for the V2-compatible seed). This is the one
 /// conversion from a description to `aspis_stark::Config`; the verifier
 /// program and the prover both use it.
 pub fn stark_config<'a>(air: &Air<'a>, air_binding: aspis_stark::AirBinding) -> aspis_stark::Config<'a> {
-    use aspis_stark::config::{MAX_DIGITS, MAX_POINTS};
+    let b = air.bytes;
+    let sh = air.sec_start[SEC_SHAPE];
+    let n_open = air.n_open as usize;
     let p = config_params(air);
-    let mut points = [aspis_stark::RowOffset::Current; MAX_POINTS];
-    let mut i = 0usize;
-    while i < p.num_points && i < MAX_POINTS {
-        points[i] = match p.points[i] {
-            RowOffset::Current => aspis_stark::RowOffset::Current,
-            RowOffset::Next => aspis_stark::RowOffset::Next,
-            RowOffset::Xor(m) => aspis_stark::RowOffset::Xor(m),
-        };
-        i += 1;
-    }
-    let mut tau = [0u8; MAX_DIGITS];
-    tau.copy_from_slice(&p.tau[..MAX_DIGITS]);
+    let points = read_stark_points(b, sh + SHAPE_FIXED, n_open);
+    let tau = copy_stark_tau(&p.tau);
+    let zk = match p.zk_mask_col {
+        Some(mask_col) => Some(aspis_stark::ZkLayout { mask_col }),
+        None => None,
+    };
     aspis_stark::Config {
         log_rows: p.log_rows,
         base_cols: p.base_cols,
@@ -175,7 +346,7 @@ pub fn stark_config<'a>(air: &Air<'a>, air_binding: aspis_stark::AirBinding) -> 
         tau,
         pre_c2_challenges: p.pre_c2_challenges,
         post_c2_challenges: p.post_c2_challenges,
-        zk: p.zk_mask_col.map(|mask_col| aspis_stark::ZkLayout { mask_col }),
+        zk,
         sumcheck_degree: p.sumcheck_degree,
         log_blowup: p.log_blowup,
         queries: p.queries,

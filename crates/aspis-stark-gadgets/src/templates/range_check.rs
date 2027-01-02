@@ -19,6 +19,10 @@ pub struct RangeCheckConfig {
     /// Number of M31 field elements in the commitment blinding (`blinding_len >= 1`).
     /// Default: `10` (~310 bits).
     pub blinding_len: usize,
+    /// Number of public M31 elements for an optional transcript-bound payload (for example
+    /// `9` for a 32-byte recipient address encoded via [`crate::templates::encode_bytes32`],
+    /// or `0` to omit). Default: `9`.
+    pub bound_len: usize,
     /// Nonzero M31 domain separator for the value commitment (`0 < domain < P`).
     /// Default: `DOMAIN_COMMITMENT` (`0x434f4d4d`).
     pub domain: u32,
@@ -29,7 +33,7 @@ pub struct RangeCheckConfig {
 
 impl Default for RangeCheckConfig {
     fn default() -> Self {
-        RangeCheckConfig { bits: 30, blinding_len: 10, domain: DOMAIN_COMMITMENT, masked: true }
+        RangeCheckConfig { bits: 30, blinding_len: 10, bound_len: 9, domain: DOMAIN_COMMITMENT, masked: true }
     }
 }
 
@@ -42,15 +46,19 @@ pub struct RangeCheckPublic {
     pub min: u32,
     /// Inclusive upper bound (`0 <= min <= max < 2^config.bits`).
     pub max: u32,
+    /// Optional transcript-bound payload (`config.bound_len` M31 elements), such as a recipient
+    /// address split into field elements via [`crate::templates::encode_bytes32`].
+    pub bound: Vec<u32>,
 }
 
 impl RangeCheckPublic {
-    /// Public-input vector in the circuit's declaration order (`commitment || [min, max]`).
+    /// Public-input vector in the circuit's declaration order (`commitment || [min, max] || bound`).
     pub fn to_publics(&self) -> Vec<u32> {
-        let mut out = Vec::with_capacity(12);
+        let mut out = Vec::with_capacity(12 + self.bound.len());
         out.extend_from_slice(&self.commitment);
         out.push(self.min);
         out.push(self.max);
+        out.extend_from_slice(&self.bound);
         out
     }
 }
@@ -98,7 +106,7 @@ pub fn range_check(config: RangeCheckConfig) -> Result<RangeCheck, CompileError>
 
     let blocks = (1 + config.blinding_len).div_ceil(crate::poseidon::RATE).max(1);
     let r = if config.masked {
-        active_rows((16 * blocks).max(512))
+        active_rows((16 * blocks).max(128))
     } else {
         rows(16 * blocks)
     };
@@ -110,6 +118,9 @@ pub fn range_check(config: RangeCheckConfig) -> Result<RangeCheck, CompileError>
     let cm_pub: [PublicInput; 10] = std::array::from_fn(|j| c.public_input(&format!("commitment{j}")));
     let min_pub = c.public_input("min");
     let max_pub = c.public_input("max");
+    let _bound_pub: Vec<PublicInput> = (0..config.bound_len)
+        .map(|j| c.public_input(&format!("bound{j}")))
+        .collect();
 
     let unit = Poseidon2Unit::new(&mut c, "p2");
 
@@ -173,6 +184,7 @@ impl RangeCheck {
     /// Build the trace witness from typed public and private inputs.
     pub fn witness(&self, public: &RangeCheckPublic, witness: &RangeCheckWitness) -> Result<Trace, WitnessError> {
         assert_eq!(witness.blinding.len(), self.config.blinding_len, "range_check: blinding length mismatch");
+        assert_eq!(public.bound.len(), self.config.bound_len, "range_check: bound length mismatch");
         let mut inp = Inputs::new()
             .set("value", witness.value)
             .set_vec("blinding", witness.blinding.clone())
@@ -180,6 +192,9 @@ impl RangeCheck {
             .set("max", public.max);
         for (j, &v) in public.commitment.iter().enumerate() {
             inp = inp.set(&format!("commitment{j}"), v);
+        }
+        for (j, &v) in public.bound.iter().enumerate() {
+            inp = inp.set(&format!("bound{j}"), v);
         }
         self.circuit.witness(&inp)
     }
@@ -203,6 +218,9 @@ impl RangeCheck {
 
     /// Verify a proof against `public`.
     pub fn verify(&self, public: &RangeCheckPublic, proof: &[u8]) -> bool {
+        if public.bound.len() != self.config.bound_len {
+            return false;
+        }
         self.compiled.verify(&public.to_publics(), proof)
     }
 }

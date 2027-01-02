@@ -29,17 +29,17 @@ pub fn addm(a: u32, b: u32) -> u32 {
 /// `2x^2 - 1`.
 #[inline(always)]
 pub fn doublem(x: u32) -> u32 {
-    let s = mulm(x, x);
-    subm(addm(s, s), 1)
+    let xx = x as u64 * x as u64;
+    ((2 * xx + P_U64 - 1) % P_U64) as u32
 }
 
 /// `(a + b i)(c + d i)` over M31, the aspis-core `CM31::mul` formula.
 #[inline(always)]
 pub fn cmul(x: (u32, u32), y: (u32, u32)) -> (u32, u32) {
-    let m0 = mulm(x.0, y.0);
-    let m1 = mulm(x.1, y.1);
-    let m2 = (((x.0 as u64 + x.1 as u64) * (y.0 as u64 + y.1 as u64)) % P_U64) as u32;
-    (subm(m0, m1), subm(subm(m2, m0), m1))
+    let (a, b, c, d) = (x.0 as u64, x.1 as u64, y.0 as u64, y.1 as u64);
+    let re = ((a * c + P_U64 * P_U64 - b * d) % P_U64) as u32;
+    let im = ((a * d + b * c) % P_U64) as u32;
+    (re, im)
 }
 
 fn cpow(mut a: (u32, u32), mut e: u64) -> (u32, u32) {

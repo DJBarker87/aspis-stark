@@ -41,6 +41,14 @@ pub const HEAP_BYTES: u32 = 256 * 1024;
 /// transaction limit (registration refuses an AIR whose verify ceiling is above
 /// `1,400,000 - CALLER_ALLOWANCE`).
 pub const CALLER_ALLOWANCE: u32 = 10_000;
+/// Maximum public-input length accepted by `VERIFY` over CPI: Solana's 10,240-byte
+/// CPI instruction-data limit minus the 1-byte `TAG_VERIFY` prefix.
+pub const MAX_PUBLIC_INPUT_BYTES: usize = 10_240 - 1;
+/// Number of canonical M31 public-input elements used to encode a 32-byte bound value
+/// (nine 30-bit little-endian chunks, matching `aspis_stark_gadgets::templates::encode_bytes32`).
+pub const BOUND_LIMBS: usize = 9;
+/// Byte length of an encoded 32-byte bound payload in a public-input buffer (`9 * 4 = 36` bytes).
+pub const BOUND_BYTES: usize = BOUND_LIMBS * 4;
 
 /// Program ids of the Solana devnet deployment, as byte arrays.
 pub mod devnet {
@@ -75,6 +83,11 @@ pub enum Error {
     WrongAir = 4,
     /// The verifier accepted a proof for a different public input.
     WrongPublicInput = 5,
+    /// The public-input buffer exceeds [`MAX_PUBLIC_INPUT_BYTES`] (10,239 bytes).
+    PublicInputTooLarge = 6,
+    /// The bound 32-byte payload in the public-input buffer is missing, non-canonical, or
+    /// does not match the expected value (for example the recipient account).
+    WrongBound = 7,
 }
 
 impl Error {
@@ -95,6 +108,8 @@ impl core::fmt::Display for Error {
             Error::Malformed => "the return data is not a 73-byte aspis-stark result",
             Error::WrongAir => "the verifier accepted a proof for a different AIR",
             Error::WrongPublicInput => "the verifier accepted a proof for a different public input",
+            Error::PublicInputTooLarge => "the public input exceeds the 10,239-byte CPI instruction data limit",
+            Error::WrongBound => "the bound payload in the public input does not match the expected 32-byte value",
         })
     }
 }
@@ -129,6 +144,88 @@ pub fn check_result(returning_program: &[u8; 32], data: &[u8], verifier: &[u8; 3
     Ok(())
 }
 
+/// Encode a 32-byte value (such as a recipient `Pubkey` or binding hash) into the
+/// 36-byte little-endian M31 representation used by the ready-made circuit templates
+/// (`nine 30-bit limbs`, matching `aspis_stark_gadgets::templates::encode_bytes32`).
+pub fn encode_bound_bytes32(bytes: &[u8; 32]) -> [u8; BOUND_BYTES] {
+    let mut limbs = [0u32; BOUND_LIMBS];
+    let mut bit = 0usize;
+    while bit < 256 {
+        let b = (bytes[bit / 8] >> (bit % 8)) & 1;
+        limbs[bit / 30] |= (b as u32) << (bit % 30);
+        bit += 1;
+    }
+    let mut out = [0u8; BOUND_BYTES];
+    let mut i = 0usize;
+    while i < BOUND_LIMBS {
+        let le = limbs[i].to_le_bytes();
+        out[4 * i] = le[0];
+        out[4 * i + 1] = le[1];
+        out[4 * i + 2] = le[2];
+        out[4 * i + 3] = le[3];
+        i += 1;
+    }
+    out
+}
+
+/// Extract a 32-byte bound value from nine canonical little-endian M31 limbs starting at
+/// `byte_offset` inside `public_inputs`. Fails with [`Error::WrongBound`] if the slice is
+/// too short or if any limb has nonzero bits outside its 30-bit (or 16-bit for limb 8) range.
+pub fn extract_bound_bytes32(public_inputs: &[u8], byte_offset: usize) -> Result<[u8; 32], Error> {
+    let end = byte_offset.checked_add(BOUND_BYTES).ok_or(Error::WrongBound)?;
+    if end > public_inputs.len() {
+        return Err(Error::WrongBound);
+    }
+    let slice = &public_inputs[byte_offset..end];
+    let mut limbs = [0u32; BOUND_LIMBS];
+    let mut i = 0usize;
+    while i < BOUND_LIMBS {
+        let v = u32::from_le_bytes([slice[4 * i], slice[4 * i + 1], slice[4 * i + 2], slice[4 * i + 3]]);
+        let limit = if i < 8 { 1u32 << 30 } else { 1u32 << 16 };
+        if v >= limit {
+            return Err(Error::WrongBound);
+        }
+        limbs[i] = v;
+        i += 1;
+    }
+    let mut out = [0u8; 32];
+    let mut bit = 0usize;
+    while bit < 256 {
+        if (limbs[bit / 30] >> (bit % 30)) & 1 != 0 {
+            out[bit / 8] |= 1u8 << (bit % 8);
+        }
+        bit += 1;
+    }
+    Ok(out)
+}
+
+/// Extract the trailing 32-byte bound value (`public_inputs[len - 36..len]`), matching the
+/// layout of `allowlist`, `claim`, `preimage`, and `range_check` when `bound_len = 9`.
+pub fn extract_trailing_bound_bytes32(public_inputs: &[u8]) -> Result<[u8; 32], Error> {
+    let off = public_inputs.len().checked_sub(BOUND_BYTES).ok_or(Error::WrongBound)?;
+    extract_bound_bytes32(public_inputs, off)
+}
+
+/// Check that the 36-byte encoded bound payload at `byte_offset` inside `public_inputs`
+/// equals `expected`. Fails with [`Error::WrongBound`] on mismatch or out-of-bounds.
+pub fn check_bound_bytes32(public_inputs: &[u8], byte_offset: usize, expected: &[u8; 32]) -> Result<(), Error> {
+    let end = byte_offset.checked_add(BOUND_BYTES).ok_or(Error::WrongBound)?;
+    if end > public_inputs.len() {
+        return Err(Error::WrongBound);
+    }
+    let want = encode_bound_bytes32(expected);
+    if public_inputs[byte_offset..end] != want {
+        return Err(Error::WrongBound);
+    }
+    Ok(())
+}
+
+/// Check that the trailing 36 bytes of `public_inputs` encode `expected`.
+pub fn check_trailing_bound_bytes32(public_inputs: &[u8], expected: &[u8; 32]) -> Result<(), Error> {
+    let off = public_inputs.len().checked_sub(BOUND_BYTES).ok_or(Error::WrongBound)?;
+    check_bound_bytes32(public_inputs, off, expected)
+}
+
 #[cfg(feature = "program")]
 pub use program::*;
 
@@ -158,21 +255,46 @@ mod program {
         }
     }
 
+    /// The `VERIFY` instruction of verifier [`ID`], failing with
+    /// [`Error::PublicInputTooLarge`] if `public_inputs.len() > MAX_PUBLIC_INPUT_BYTES`.
+    pub fn try_verify_instruction(air: &Pubkey, proof: &Pubkey, public_inputs: &[u8]) -> Result<Instruction, Error> {
+        try_verify_instruction_with_id(&ID, air, proof, public_inputs)
+    }
+
+    /// The `VERIFY` instruction of the verifier deployed at `verifier`, failing with
+    /// [`Error::PublicInputTooLarge`] if `public_inputs.len() > MAX_PUBLIC_INPUT_BYTES`.
+    pub fn try_verify_instruction_with_id(
+        verifier: &Pubkey,
+        air: &Pubkey,
+        proof: &Pubkey,
+        public_inputs: &[u8],
+    ) -> Result<Instruction, Error> {
+        if public_inputs.len() > MAX_PUBLIC_INPUT_BYTES {
+            return Err(Error::PublicInputTooLarge);
+        }
+        let mut data = Vec::with_capacity(1 + public_inputs.len());
+        data.push(TAG_VERIFY);
+        data.extend_from_slice(public_inputs);
+        Ok(Instruction {
+            program_id: *verifier,
+            accounts: alloc::vec![AccountMeta::new_readonly(*air, false), AccountMeta::new_readonly(*proof, false)],
+            data,
+        })
+    }
+
     /// The `VERIFY` instruction of verifier [`ID`].
+    /// Panics if `public_inputs.len() > MAX_PUBLIC_INPUT_BYTES`; prefer
+    /// [`try_verify_instruction`] on untrusted lengths.
     pub fn verify_instruction(air: &Pubkey, proof: &Pubkey, public_inputs: &[u8]) -> Instruction {
         verify_instruction_with_id(&ID, air, proof, public_inputs)
     }
 
     /// The `VERIFY` instruction of the verifier deployed at `verifier`.
+    /// Panics if `public_inputs.len() > MAX_PUBLIC_INPUT_BYTES`; prefer
+    /// [`try_verify_instruction_with_id`] on untrusted lengths.
     pub fn verify_instruction_with_id(verifier: &Pubkey, air: &Pubkey, proof: &Pubkey, public_inputs: &[u8]) -> Instruction {
-        let mut data = Vec::with_capacity(1 + public_inputs.len());
-        data.push(TAG_VERIFY);
-        data.extend_from_slice(public_inputs);
-        Instruction {
-            program_id: *verifier,
-            accounts: alloc::vec![AccountMeta::new_readonly(*air, false), AccountMeta::new_readonly(*proof, false)],
-            data,
-        }
+        try_verify_instruction_with_id(verifier, air, proof, public_inputs)
+            .expect("public_inputs exceeds MAX_PUBLIC_INPUT_BYTES")
     }
 
     /// The AIR account address of `air_id` under verifier `verifier` and its bump.
@@ -217,7 +339,7 @@ mod program {
         if verifier_program.key != verifier_id || !verifier_program.executable {
             return Err(ProgramError::IncorrectProgramId);
         }
-        let ix = verify_instruction_with_id(verifier_id, air.key, proof.key, public_inputs);
+        let ix = try_verify_instruction_with_id(verifier_id, air.key, proof.key, public_inputs)?;
         // No stale return data can pass for the verifier's.
         set_return_data(&[]);
         invoke(&ix, &[air.clone(), proof.clone(), verifier_program.clone()])?;
@@ -233,6 +355,86 @@ mod program {
         public_inputs: &[u8],
     ) -> Result<[u8; 32], ProgramError> {
         invoke_verify_with_id(&ID, verifier_program, air, proof, expected_air_id, public_inputs)
+    }
+
+    /// One-call redirect-resistant verification: checks that the 36-byte encoded bound
+    /// payload at `bound_offset` inside `public_inputs` equals `expected_bound` (failing
+    /// fast with [`Error::WrongBound`] before paying verifier CU), then invokes `VERIFY`
+    /// on `verifier_program` and checks the `ASTKRES1` return data for `expected_air_id`
+    /// and `public_inputs`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn invoke_verify_bound_with_id<'a>(
+        verifier_id: &Pubkey,
+        verifier_program: &AccountInfo<'a>,
+        air: &AccountInfo<'a>,
+        proof: &AccountInfo<'a>,
+        expected_air_id: &[u8; 32],
+        public_inputs: &[u8],
+        bound_offset: usize,
+        expected_bound: &[u8; 32],
+    ) -> Result<[u8; 32], ProgramError> {
+        check_bound_bytes32(public_inputs, bound_offset, expected_bound)?;
+        invoke_verify_with_id(verifier_id, verifier_program, air, proof, expected_air_id, public_inputs)
+    }
+
+    /// [`invoke_verify_bound_with_id`] for verifier [`ID`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn invoke_verify_bound<'a>(
+        verifier_program: &AccountInfo<'a>,
+        air: &AccountInfo<'a>,
+        proof: &AccountInfo<'a>,
+        expected_air_id: &[u8; 32],
+        public_inputs: &[u8],
+        bound_offset: usize,
+        expected_bound: &[u8; 32],
+    ) -> Result<[u8; 32], ProgramError> {
+        invoke_verify_bound_with_id(
+            &ID,
+            verifier_program,
+            air,
+            proof,
+            expected_air_id,
+            public_inputs,
+            bound_offset,
+            expected_bound,
+        )
+    }
+
+    /// One-call redirect-resistant verification for circuits whose 36-byte encoded bound
+    /// payload sits at the end of `public_inputs` (all four ready-made templates:
+    /// `allowlist`, `claim`, `preimage`, `range_check`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn invoke_verify_trailing_bound_with_id<'a>(
+        verifier_id: &Pubkey,
+        verifier_program: &AccountInfo<'a>,
+        air: &AccountInfo<'a>,
+        proof: &AccountInfo<'a>,
+        expected_air_id: &[u8; 32],
+        public_inputs: &[u8],
+        expected_bound: &[u8; 32],
+    ) -> Result<[u8; 32], ProgramError> {
+        check_trailing_bound_bytes32(public_inputs, expected_bound)?;
+        invoke_verify_with_id(verifier_id, verifier_program, air, proof, expected_air_id, public_inputs)
+    }
+
+    /// [`invoke_verify_trailing_bound_with_id`] for verifier [`ID`].
+    pub fn invoke_verify_trailing_bound<'a>(
+        verifier_program: &AccountInfo<'a>,
+        air: &AccountInfo<'a>,
+        proof: &AccountInfo<'a>,
+        expected_air_id: &[u8; 32],
+        public_inputs: &[u8],
+        expected_bound: &[u8; 32],
+    ) -> Result<[u8; 32], ProgramError> {
+        invoke_verify_trailing_bound_with_id(
+            &ID,
+            verifier_program,
+            air,
+            proof,
+            expected_air_id,
+            public_inputs,
+            expected_bound,
+        )
     }
 }
 
@@ -277,5 +479,46 @@ mod tests {
         assert!(ix.accounts.iter().all(|m| !m.is_signer && !m.is_writable));
         assert_eq!(ix.accounts[0].pubkey, a);
         assert_eq!(ix.accounts[1].pubkey, p);
+
+        let max_buf = alloc::vec![0u8; MAX_PUBLIC_INPUT_BYTES];
+        assert!(try_verify_instruction(&a, &p, &max_buf).is_ok());
+        let over_buf = alloc::vec![0u8; MAX_PUBLIC_INPUT_BYTES + 1];
+        assert_eq!(try_verify_instruction(&a, &p, &over_buf), Err(Error::PublicInputTooLarge));
+    }
+
+    #[test]
+    fn bound_bytes32_roundtrip_and_errors() {
+        let mut recipient = [0u8; 32];
+        for (i, b) in recipient.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(17).wrapping_add(0xa5);
+        }
+        let encoded = encode_bound_bytes32(&recipient);
+        let mut pub_buf = alloc::vec![0u8; 80];
+        pub_buf.extend_from_slice(&encoded);
+
+        assert_eq!(extract_bound_bytes32(&pub_buf, 80), Ok(recipient));
+        assert_eq!(extract_trailing_bound_bytes32(&pub_buf), Ok(recipient));
+        assert_eq!(check_bound_bytes32(&pub_buf, 80, &recipient), Ok(()));
+        assert_eq!(check_trailing_bound_bytes32(&pub_buf, &recipient), Ok(()));
+
+        // Different recipient fails with WrongBound.
+        let mut other = recipient;
+        other[31] ^= 1;
+        assert_eq!(check_trailing_bound_bytes32(&pub_buf, &other), Err(Error::WrongBound));
+
+        // Truncated buffer fails with WrongBound.
+        assert_eq!(extract_trailing_bound_bytes32(&pub_buf[..BOUND_BYTES - 1]), Err(Error::WrongBound));
+        assert_eq!(check_bound_bytes32(&pub_buf, 81, &recipient), Err(Error::WrongBound));
+
+        // Non-canonical limb (>= 2^30 on limb 0 or >= 2^16 on limb 8) rejected.
+        let mut bad_limb0 = pub_buf.clone();
+        let hi_bit = (1u32 << 30).to_le_bytes();
+        bad_limb0[80..84].copy_from_slice(&hi_bit);
+        assert_eq!(extract_trailing_bound_bytes32(&bad_limb0), Err(Error::WrongBound));
+
+        let mut bad_limb8 = pub_buf.clone();
+        let hi16 = (1u32 << 16).to_le_bytes();
+        bad_limb8[80 + 32..80 + 36].copy_from_slice(&hi16);
+        assert_eq!(extract_trailing_bound_bytes32(&bad_limb8), Err(Error::WrongBound));
     }
 }

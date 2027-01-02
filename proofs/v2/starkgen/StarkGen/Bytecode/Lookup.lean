@@ -131,7 +131,7 @@ variable (a : Site)
 def ins : Instr := .logup a.dst a.tb a.z a.hi a.lo a.act a.reps
 def recOf (d : Description) : LogupRec :=
   ⟨a.hi,a.lo,a.act,(a.reps.getD 0 default).h,(a.reps.getD 1 default).h,a.tb,a.z,
-    fun k => colOf (tags d a.pre).tag (a.z + k)⟩
+    (fun k => colOf (tags d a.pre).tag (a.z + k)), helperPair d (tags d a.pre).tag a.reps⟩
 
 def good (d : Description) :=
   logupGood d (tags d a.pre).tag a.tb a.z a.hi a.lo a.act a.reps = true

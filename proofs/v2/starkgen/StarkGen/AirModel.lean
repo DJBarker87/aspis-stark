@@ -222,9 +222,10 @@ def enumSet {J : Type} [Fintype J] (q : ↥((univ : Finset J).powersetCard cfg.q
   (Fintype.equivFinOfCardEq ((Fintype.card_coe q.val).trans
     (mem_powersetCard.mp q.property).2)).symm
 
-def order (q : Sample cfg I₂) := enumSet cfg (J := Line₁ I₂) q
+def order (q : OrderedSample cfg I₂) : Fin cfg.q ≃ ↥q.1.val :=
+  q.2.trans (enumSet cfg (J := Line₁ I₂) q.1)
 
-def index (i : Fin cfg.q) := (order cfg (w .queries : Sample cfg I₂) i).val
+def index (i : Fin cfg.q) := (order cfg (w .queries : OrderedSample cfg I₂) i).val
 def residual (v : Line₁ I₂ → K) := ofFn cfg.q (fun i => v (index cfg D m w i))
 def rho := D.e (w .residual)
 def query (i : Tail cfg) :=
@@ -304,13 +305,13 @@ def run (P : Prover cfg D m) (r : Coins cfg D m) : Messages cfg I₂ B E K where
   certificate i := P.certificate (before _ .finalRounds r) i (prefixAt i (r .finalRounds))
 
 theorem reads_sample (i : Line₁ I₂) :
-    i ∈ (w .queries : Sample cfg I₂).val ↔ ∃ j, index cfg D m w j = i := by
+    i ∈ (w .queries : OrderedSample cfg I₂).1.val ↔ ∃ j, index cfg D m w j = i := by
   constructor
   · intro h
-    obtain ⟨j, hj⟩ := (order cfg (w .queries : Sample cfg I₂)).surjective ⟨i, h⟩
+    obtain ⟨j, hj⟩ := (order cfg (w .queries : OrderedSample cfg I₂)).surjective ⟨i, h⟩
     exact ⟨j, congrArg Subtype.val hj⟩
   · rintro ⟨j, rfl⟩
-    exact (order cfg (w .queries : Sample cfg I₂) j).property
+    exact (order cfg (w .queries : OrderedSample cfg I₂) j).property
 
 end Decision
 

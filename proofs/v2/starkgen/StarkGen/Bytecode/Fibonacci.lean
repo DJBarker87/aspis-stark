@@ -6,7 +6,7 @@ namespace StarkGen.Bytecode.Fibonacci
 def vector (n b q : ℕ) : Description where
   shape := ⟨n,2,1,1,[.identity,.successor],List.range (n/2)⟩
   protocol := ⟨b,q,8,64,2,16,n+2,4,n+2,true,3,5,4,[2,2],5,0,0,0⟩
-  seedLen := 21
+  domains := .ascii "ASPIS-STARK:TEST:SEED" "ASPIS-STARK:TEST:OPENING" 1
   slotNodes := let k := q*(n+b-2); (k,k,k)
   pubs := [.base,.base,.base]
   consts := []
@@ -123,7 +123,7 @@ theorem registered_10_13 : Registered (vector 10 13 21) ∧ Scope (vector 10 13 
     · change ((25487:ℚ)/2097152)^21 ≤ _
       exact q21 _ (by positivity) (by norm_num)
     · apply small <;> (try rw [Nat.choose_two_right]) <;> decide
-  · exact ⟨rfl,rfl,rfl,rfl⟩
+  · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 #print axioms registered_10_13
 
@@ -148,7 +148,7 @@ theorem registered_10_14 : Registered (vector 10 14 19) ∧ Scope (vector 10 14 
     · change ((36047:ℚ)/4194304)^19 ≤ _
       exact q19 _ (by positivity) (by norm_num)
     · apply small <;> (try rw [Nat.choose_two_right]) <;> decide
-  · exact ⟨rfl,rfl,rfl,rfl⟩
+  · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 #print axioms registered_10_14
 
@@ -173,7 +173,7 @@ theorem registered_12_13 : Registered (vector 12 13 21) ∧ Scope (vector 12 13 
     · change ((101951:ℚ)/8388608)^21 ≤ _
       exact q21 _ (by positivity) (by norm_num)
     · apply small <;> (try rw [Nat.choose_two_right]) <;> decide
-  · exact ⟨rfl,rfl,rfl,rfl⟩
+  · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 #print axioms registered_12_13
 

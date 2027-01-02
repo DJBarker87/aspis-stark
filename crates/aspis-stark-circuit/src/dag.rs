@@ -44,15 +44,16 @@ pub struct Dag {
     pub log_rows: u8,
     /// Active circuit `log_rows` (used for `Selector::Last` and `Selector::Transition`).
     pub active_log: u8,
+    pub logical_rows: u32,
 }
 
 impl Dag {
     pub fn new(log_rows: u8) -> Dag {
-        Dag { log_rows, active_log: log_rows, ..Default::default() }
+        Dag { log_rows, active_log: log_rows, logical_rows: 1 << log_rows, ..Default::default() }
     }
 
     pub fn new_with_active(active_log: u8, log_rows: u8) -> Dag {
-        Dag { log_rows, active_log, ..Default::default() }
+        Dag { log_rows, active_log, logical_rows: 1 << active_log, ..Default::default() }
     }
 
     pub fn bit_zero(&mut self, bit: u8) -> u32 {
@@ -126,7 +127,7 @@ impl Dag {
 
     pub fn sel(&mut self, s: Selector) -> u32 {
         let n = self.active_log;
-        let last = (1u32 << n) - 1;
+        let last = self.logical_rows - 1;
         match s {
             Selector::First => self.intern(D::Sel(Sel::Row(0))),
             Selector::Last => self.intern(D::Sel(Sel::Row(last))),
@@ -137,7 +138,9 @@ impl Dag {
                 self.sub(one, l)
             }
             Selector::Periodic { log_period, residue } => {
-                if log_period >= n {
+                if residue as u32 >= self.logical_rows {
+                    self.c(0)
+                } else if log_period >= n {
                     self.intern(D::Sel(Sel::Row(residue as u32)))
                 } else {
                     self.intern(D::Sel(Sel::Periodic { k: log_period, residue }))

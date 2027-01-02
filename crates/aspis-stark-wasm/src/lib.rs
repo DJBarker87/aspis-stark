@@ -16,7 +16,9 @@
 use aspis_stark::{AirBinding, Digest32};
 use aspis_stark_air::ceiling::{mask_cost, verify_ceiling};
 use aspis_stark_air::stark_config;
-use aspis_stark_prover::air::{prove_air, AirEvaluator, AirRandomness};
+use aspis_stark_prover::air::{
+    prove_air, try_prove_air_fresh, AirEvaluator, AirProveError, AirRandomness, FreshProveError, MAX_FRESH_ATTEMPTS,
+};
 use aspis_stark_prover::trace::TraceFile;
 use aspis_stark_prover::{Sha256, F};
 use wasm_bindgen::prelude::*;
@@ -60,38 +62,152 @@ pub fn air_id(description: &[u8]) -> Vec<u8> {
     Sha256.digest(&[description]).to_vec()
 }
 
-/// Proves `trace` (a trace file, `ASTRACE1`) against `description` with public input
-/// `public_inputs`. `seed` (32 bytes) fixes all prover randomness (leaf salts and the mask
-/// column); without it the seed comes from `crypto.getRandomValues`. A seed must never be
-/// reused for two proofs that should stay unlinkable.
-#[wasm_bindgen]
-pub fn prove(description: &[u8], trace: &[u8], public_inputs: &[u8], seed: Option<Vec<u8>>) -> Result<Vec<u8>, JsValue> {
-    let tr = TraceFile::decode(trace).map_err(|e| fail(&format!("Trace:{e:?}"), &format!("the trace file is malformed ({e:?})")))?;
-    let seed: [u8; 32] = match seed {
-        Some(s) => s.as_slice().try_into().map_err(|_| fail("Seed", "the seed must be 32 bytes"))?,
-        None => {
-            let mut s = [0u8; 32];
-            getrandom::fill(&mut s).map_err(|_| fail("Randomness", "no source of randomness"))?;
-            s
-        }
-    };
-    match prove_air(description, &[public_inputs], &tr.base, &tr.c1_ext, &AirRandomness::Seed(seed), false, Sha256) {
-        Ok((proof, _)) => Ok(proof),
-        Err(aspis_stark_prover::air::AirProveError::Description(e)) => Err(desc_err(e)),
-        Err(aspis_stark_prover::air::AirProveError::Prove(e)) => {
+fn map_prove_error(err: AirProveError, explicit_seed: bool) -> JsValue {
+    match err {
+        AirProveError::Description(e) => desc_err(e),
+        AirProveError::Prove(e) => {
             let name = format!("{e:?}");
             let short = name.split([' ', '{']).next().unwrap_or("").to_string();
             let msg = match e {
                 aspis_stark_prover::ProveError::Unsatisfied { .. } => {
                     "the trace does not satisfy the circuit's constraints for these public inputs".to_string()
                 }
-                aspis_stark_prover::ProveError::Shape => "the trace has the wrong number of rows or columns for this circuit".to_string(),
+                aspis_stark_prover::ProveError::Shape => {
+                    "the trace has the wrong number of rows or columns for this circuit".to_string()
+                }
                 aspis_stark_prover::ProveError::NonCanonical => "a trace value is not below 2^31 - 1".to_string(),
+                aspis_stark_prover::ProveError::Guard => {
+                    if explicit_seed {
+                        "the self-check failed for this seed; call again with a fresh seed".to_string()
+                    } else {
+                        format!(
+                            "the self-check failed after {MAX_FRESH_ATTEMPTS} attempts with fresh seeds"
+                        )
+                    }
+                }
                 _ => format!("proving failed ({name})"),
             };
-            Err(fail(&format!("Prove:{short}"), &msg))
+            fail(&format!("Prove:{short}"), &msg)
         }
     }
+}
+
+fn prove_result_object(proof: Vec<u8>, attempts: usize) -> JsValue {
+    let o = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&o, &"proof".into(), &js_sys::Uint8Array::from(&proof[..]).into());
+    let _ = js_sys::Reflect::set(&o, &"attempts".into(), &JsValue::from_f64(attempts as f64));
+    o.into()
+}
+
+fn prove_inner_wasm(
+    description: &[u8],
+    trace: &[u8],
+    public_inputs: &[u8],
+    seed: Option<Vec<u8>>,
+) -> Result<(Vec<u8>, usize), JsValue> {
+    let tr = TraceFile::decode(trace)
+        .map_err(|e| fail(&format!("Trace:{e:?}"), &format!("the trace file is malformed ({e:?})")))?;
+    match seed {
+        Some(s) => {
+            let arr: [u8; 32] = s
+                .as_slice()
+                .try_into()
+                .map_err(|_| fail("Seed", "the seed must be 32 bytes"))?;
+            let (proof, _) = prove_air(
+                description,
+                &[public_inputs],
+                &tr.base,
+                &tr.c1_ext,
+                &AirRandomness::Seed(arr),
+                false,
+                Sha256,
+            )
+            .map_err(|e| map_prove_error(e, true))?;
+            Ok((proof, 1))
+        }
+        None => {
+            let res = try_prove_air_fresh(
+                description,
+                &[public_inputs],
+                &tr.base,
+                &tr.c1_ext,
+                false,
+                Sha256,
+                || {
+                    let mut s = [0u8; 32];
+                    getrandom::fill(&mut s).map_err(|_| fail("Randomness", "no source of randomness"))?;
+                    Ok(s)
+                },
+            )
+            .map_err(|e| match e {
+                FreshProveError::Seed(js_err) => js_err,
+                FreshProveError::Prove(err) => map_prove_error(err, false),
+            })?;
+            Ok((res.proof, res.attempts))
+        }
+    }
+}
+
+/// Proves `trace` (a trace file, `ASTRACE1`) against `description` with public input
+/// `public_inputs`. `seed` (32 bytes) fixes all prover randomness (leaf salts and the mask
+/// column) and makes one attempt; without it, independent fresh 32-byte seeds are drawn
+/// from `crypto.getRandomValues` / `getrandom` on `Prove:Guard` up to 8 attempts.
+/// A seed must never be reused for two proofs that should stay unlinkable.
+#[wasm_bindgen]
+pub fn prove(description: &[u8], trace: &[u8], public_inputs: &[u8], seed: Option<Vec<u8>>) -> Result<Vec<u8>, JsValue> {
+    prove_inner_wasm(description, trace, public_inputs, seed).map(|(proof, _)| proof)
+}
+
+/// Like [`prove`], returning `{ proof: Uint8Array, attempts: number }`.
+/// `attempts` is a local diagnostic count (`1..=8`) and should not be published alongside the proof.
+#[wasm_bindgen(js_name = proveWithAttempts)]
+pub fn prove_with_attempts(
+    description: &[u8],
+    trace: &[u8],
+    public_inputs: &[u8],
+    seed: Option<Vec<u8>>,
+) -> Result<JsValue, JsValue> {
+    let (proof, attempts) = prove_inner_wasm(description, trace, public_inputs, seed)?;
+    Ok(prove_result_object(proof, attempts))
+}
+
+/// Like [`prove_with_attempts`], drawing each independent 32-byte seed from `next_seed`.
+/// Retries only on `Prove:Guard` up to 8 attempts; any other error or repeated seed stops at once.
+#[wasm_bindgen(js_name = proveWithSeedSource)]
+pub fn prove_with_seed_source(
+    description: &[u8],
+    trace: &[u8],
+    public_inputs: &[u8],
+    next_seed: &js_sys::Function,
+) -> Result<JsValue, JsValue> {
+    let tr = TraceFile::decode(trace)
+        .map_err(|e| fail(&format!("Trace:{e:?}"), &format!("the trace file is malformed ({e:?})")))?;
+    let res = try_prove_air_fresh(
+        description,
+        &[public_inputs],
+        &tr.base,
+        &tr.c1_ext,
+        false,
+        Sha256,
+        || {
+            let val = next_seed.call0(&JsValue::NULL)?;
+            if !val.is_instance_of::<js_sys::Uint8Array>() {
+                return Err(fail("Seed", "the seed source must return a 32-byte Uint8Array"));
+            }
+            let arr = js_sys::Uint8Array::from(val);
+            if arr.length() != 32 {
+                return Err(fail("Seed", "the seed must be 32 bytes"));
+            }
+            let mut s = [0u8; 32];
+            arr.copy_to(&mut s);
+            Ok(s)
+        },
+    )
+    .map_err(|e| match e {
+        FreshProveError::Seed(js_err) => js_err,
+        FreshProveError::Prove(err) => map_prove_error(err, false),
+    })?;
+    Ok(prove_result_object(res.proof, res.attempts))
 }
 
 fn verify_inner(description: &[u8], public_inputs: &[u8], proof: &[u8]) -> Result<(), String> {
@@ -227,19 +343,20 @@ pub fn info(description: &[u8], public_len: usize) -> Result<String, JsValue> {
     ))
 }
 
-/// A demo circuit description: `kind` is `"fib"` (two-column Fibonacci, public input
-/// `a0, b0, b_last`) or `"chain"` (Poseidon2-24 hash chain, public input initial state and
-/// final state), in the registration layout (mask column, four challenges before C2).
+/// A demo circuit description: `kind` is `"fib"`, `"chain"`, `"masked-fib"`, or
+/// `"masked-chain"`.
 #[wasm_bindgen(js_name = demoCircuit)]
 pub fn demo_circuit(kind: &str, log_rows: u8, log_blowup: u8, queries: u8) -> Result<Vec<u8>, JsValue> {
-    use aspis_stark_prover::demo::{chain_air_tight, fib_air};
+    use aspis_stark_prover::demo::{chain_air_tight, fib_air, masked_chain, masked_fib};
     if !(4..=20).contains(&log_rows) || !(1..=20).contains(&log_blowup) {
         return Err(fail("Demo", "log_rows must be 4..20 and log_blowup 1..20"));
     }
     let d = match kind {
         "fib" => fib_air(log_rows, log_blowup, queries, true),
         "chain" => chain_air_tight(log_rows, log_blowup, queries, true),
-        _ => return Err(fail("Demo", "kind must be \"fib\" or \"chain\"")),
+        "masked-fib" => masked_fib(log_rows, log_blowup, queries),
+        "masked-chain" => masked_chain(log_rows, log_blowup, queries),
+        _ => return Err(fail("Demo", "kind must be \"fib\", \"chain\", \"masked-fib\", or \"masked-chain\"")),
     };
     Ok(aspis_stark_air::builder::encode(&d))
 }
@@ -602,6 +719,7 @@ fn template_witness_object(
 fn allowlist_cfg(
     depth: usize,
     secret_len: usize,
+    bound_len: usize,
     leaf_domain: u32,
     node_domain: u32,
     masked: bool,
@@ -617,6 +735,7 @@ fn allowlist_cfg(
     Ok(aspis_stark_gadgets::templates::AllowlistConfig {
         depth,
         secret_len,
+        bound_len,
         domains: aspis_stark_gadgets::MerkleDomains { leaf: leaf_domain, node: node_domain },
         masked,
     })
@@ -626,11 +745,12 @@ fn allowlist_cfg(
 pub fn template_allowlist_compile(
     depth: usize,
     secret_len: usize,
+    bound_len: usize,
     leaf_domain: u32,
     node_domain: u32,
     masked: bool,
 ) -> Result<JsValue, JsValue> {
-    let cfg = allowlist_cfg(depth, secret_len, leaf_domain, node_domain, masked)?;
+    let cfg = allowlist_cfg(depth, secret_len, bound_len, leaf_domain, node_domain, masked)?;
     let tpl = aspis_stark_gadgets::templates::allowlist(cfg)
         .map_err(|e| fail("Template:Compile", &e.to_string()))?;
     Ok(compiled_template_object(&tpl.compiled))
@@ -641,24 +761,30 @@ pub fn template_allowlist_compile(
 pub fn template_allowlist_witness(
     depth: usize,
     secret_len: usize,
+    bound_len: usize,
     leaf_domain: u32,
     node_domain: u32,
     masked: bool,
     root: Vec<u32>,
+    bound: Vec<u32>,
     secret: Vec<u32>,
     index: u64,
     siblings_flat: Vec<u32>,
 ) -> Result<JsValue, JsValue> {
-    let cfg = allowlist_cfg(depth, secret_len, leaf_domain, node_domain, masked)?;
+    let cfg = allowlist_cfg(depth, secret_len, bound_len, leaf_domain, node_domain, masked)?;
     if secret.len() != secret_len {
         return Err(fail("Template:Shape", "secret length does not match secretLen"));
     }
+    if bound.len() != bound_len {
+        return Err(fail("Template:Shape", "bound length does not match boundLen"));
+    }
     check_m31_slice("secret", &secret)?;
+    check_m31_slice("bound", &bound)?;
     let root_arr = to_digest10("root", &root)?;
     let siblings = to_siblings("siblings", &siblings_flat, depth)?;
     let tpl = aspis_stark_gadgets::templates::allowlist(cfg)
         .map_err(|e| fail("Template:Compile", &e.to_string()))?;
-    let public = aspis_stark_gadgets::templates::AllowlistPublic { root: root_arr };
+    let public = aspis_stark_gadgets::templates::AllowlistPublic { root: root_arr, bound };
     let witness = aspis_stark_gadgets::templates::AllowlistWitness { secret, index, siblings };
     let trace = tpl
         .witness(&public, &witness)
@@ -762,13 +888,14 @@ pub fn template_claim_witness(
 }
 
 #[wasm_bindgen(js_name = templatePreimageCompile)]
-pub fn template_preimage_compile(len: usize, domain: u32, masked: bool) -> Result<JsValue, JsValue> {
+pub fn template_preimage_compile(len: usize, bound_len: usize, domain: u32, masked: bool) -> Result<JsValue, JsValue> {
     if len == 0 {
         return Err(fail("Template:Shape", "len must be >= 1"));
     }
     check_domain("domain", domain)?;
     let tpl = aspis_stark_gadgets::templates::preimage(aspis_stark_gadgets::templates::PreimageConfig {
         len,
+        bound_len,
         domain,
         masked,
     })
@@ -779,24 +906,31 @@ pub fn template_preimage_compile(len: usize, domain: u32, masked: bool) -> Resul
 #[wasm_bindgen(js_name = templatePreimageWitness)]
 pub fn template_preimage_witness(
     len: usize,
+    bound_len: usize,
     domain: u32,
     masked: bool,
     digest: Vec<u32>,
+    bound: Vec<u32>,
     preimage: Vec<u32>,
 ) -> Result<JsValue, JsValue> {
     if len == 0 || preimage.len() != len {
         return Err(fail("Template:Shape", "preimage length must equal len >= 1"));
     }
+    if bound.len() != bound_len {
+        return Err(fail("Template:Shape", "bound length does not match boundLen"));
+    }
     check_domain("domain", domain)?;
     check_m31_slice("preimage", &preimage)?;
+    check_m31_slice("bound", &bound)?;
     let digest_arr = to_digest10("digest", &digest)?;
     let tpl = aspis_stark_gadgets::templates::preimage(aspis_stark_gadgets::templates::PreimageConfig {
         len,
+        bound_len,
         domain,
         masked,
     })
     .map_err(|e| fail("Template:Compile", &e.to_string()))?;
-    let public = aspis_stark_gadgets::templates::PreimagePublic { digest: digest_arr };
+    let public = aspis_stark_gadgets::templates::PreimagePublic { digest: digest_arr, bound };
     let witness = aspis_stark_gadgets::templates::PreimageWitness { preimage };
     let trace = tpl
         .witness(&public, &witness)
@@ -808,6 +942,7 @@ pub fn template_preimage_witness(
 pub fn template_range_check_compile(
     bits: u32,
     blinding_len: usize,
+    bound_len: usize,
     domain: u32,
     masked: bool,
 ) -> Result<JsValue, JsValue> {
@@ -818,6 +953,7 @@ pub fn template_range_check_compile(
     let tpl = aspis_stark_gadgets::templates::range_check(aspis_stark_gadgets::templates::RangeCheckConfig {
         bits,
         blinding_len,
+        bound_len,
         domain,
         masked,
     })
@@ -830,31 +966,38 @@ pub fn template_range_check_compile(
 pub fn template_range_check_witness(
     bits: u32,
     blinding_len: usize,
+    bound_len: usize,
     domain: u32,
     masked: bool,
     commitment: Vec<u32>,
     min: u32,
     max: u32,
+    bound: Vec<u32>,
     value: u32,
     blinding: Vec<u32>,
 ) -> Result<JsValue, JsValue> {
     if !(1..=30).contains(&bits) || blinding_len == 0 || blinding.len() != blinding_len {
         return Err(fail("Template:Shape", "bits must be in 1..=30 and blinding length must equal blindingLen >= 1"));
     }
+    if bound.len() != bound_len {
+        return Err(fail("Template:Shape", "bound length does not match boundLen"));
+    }
     check_domain("domain", domain)?;
     if min >= M31_P || max >= M31_P || value >= M31_P {
         return Err(fail("Template:Field", "min, max, and value must be < 2^31 - 1"));
     }
     check_m31_slice("blinding", &blinding)?;
+    check_m31_slice("bound", &bound)?;
     let cm_arr = to_digest10("commitment", &commitment)?;
     let tpl = aspis_stark_gadgets::templates::range_check(aspis_stark_gadgets::templates::RangeCheckConfig {
         bits,
         blinding_len,
+        bound_len,
         domain,
         masked,
     })
     .map_err(|e| fail("Template:Compile", &e.to_string()))?;
-    let public = aspis_stark_gadgets::templates::RangeCheckPublic { commitment: cm_arr, min, max };
+    let public = aspis_stark_gadgets::templates::RangeCheckPublic { commitment: cm_arr, min, max, bound };
     let witness = aspis_stark_gadgets::templates::RangeCheckWitness { value, blinding };
     let trace = tpl
         .witness(&public, &witness)

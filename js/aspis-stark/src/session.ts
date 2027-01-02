@@ -49,18 +49,54 @@ export class EphemeralSessionKey {
   readonly address: Address;
   readonly signer: AspisSigner;
   #seed: Uint8Array;
+  #innerSigner: AspisSigner | null;
   #zeroized = false;
 
-  private constructor(address: Address, signer: AspisSigner, seed: Uint8Array) {
+  private constructor(address: Address, innerSigner: AspisSigner, seed: Uint8Array) {
     this.address = address;
-    this.signer = signer;
+    this.#innerSigner = innerSigner;
     this.#seed = seed;
+    const assertLive = (): AspisSigner => {
+      if (this.#zeroized || !this.#innerSigner) {
+        throw new WalletError('SESSION_KEY_ZEROIZED', 'Cannot sign with a zeroized session key.');
+      }
+      return this.#innerSigner;
+    };
+    this.signer = {
+      address,
+      supportsBatchSign: innerSigner.supportsBatchSign,
+      async signTransaction(unsignedTx) {
+        return assertLive().signTransaction(unsignedTx);
+      },
+      async signAllTransactions(unsignedTxs) {
+        const s = assertLive();
+        if (typeof s.signAllTransactions === 'function') {
+          return s.signAllTransactions(unsignedTxs);
+        }
+        const out: Uint8Array[] = [];
+        for (const tx of unsignedTxs) {
+          out.push(await assertLive().signTransaction(tx));
+        }
+        return out;
+      },
+      async signMessage(message) {
+        const s = assertLive();
+        if (typeof s.signMessage !== 'function') {
+          throw new WalletError('SIGN_MESSAGE_UNSUPPORTED', 'Underlying session signer does not support signMessage.');
+        }
+        return s.signMessage(message);
+      },
+    };
   }
 
   static async generate(): Promise<EphemeralSessionKey> {
     const seed = new Uint8Array(32);
     globalThis.crypto.getRandomValues(seed);
-    return EphemeralSessionKey.fromSeed(seed);
+    try {
+      return await EphemeralSessionKey.fromSeed(seed);
+    } finally {
+      seed.fill(0);
+    }
   }
 
   static async fromSeed(seed: Uint8Array): Promise<EphemeralSessionKey> {
@@ -84,9 +120,10 @@ export class EphemeralSessionKey {
     return protector.wrap(this.#seed, { ownerAddress, sessionAddress: this.address });
   }
 
-  /** Overwrites the in-memory secret seed bytes with zeros. */
+  /** Overwrites the in-memory secret seed bytes with zeros and disables signing. */
   zeroize(): void {
     this.#seed.fill(0);
+    this.#innerSigner = null;
     this.#zeroized = true;
   }
 

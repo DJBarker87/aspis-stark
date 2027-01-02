@@ -2,6 +2,10 @@
 
 Changes (newest first):
 
+- 2027-01-01: registration rule S12 (section 5.1, `s12` in `proofs/v2/starkgen/StarkGen/Bytecode/Checks.lean`) separates the seed and opening transcript initialisations from short stream requests, framed absorptions, Merkle nodes, and each other (`Error::ScopeDomains`, discriminant `39`, custom code `0x127`), checked in `validate` (like S11) and `register`.
+- 2027-01-01: registration enforces `public_buffer_len(air) <= MAX_PUBLIC_INPUT_BYTES` (`10,239` bytes = Solana `MAX_CPI_INSTRUCTION_DATA_LEN` `10,240` minus 1-byte `TAG_VERIFY` prefix; largest achievable multiple of 4 is `10,236` bytes), rejecting larger buffers with `Error::PublicTypes` (`0x108`). `table_view` and `rowset_len` guard truncated 10/11-byte headers and use checked offset arithmetic.
+- 2027-01-01: registration rule S9 (section 5.1) requires the two `LOGUP` helper operands `h_1` and `h_2` to be loaded at an identity opening from two distinct helper columns (`Error::ScopeHelperAlias`, discriminant `38`, custom code `0x126`).
+- Version 2 now accepts explicit intervals and active runs with FLAG_PREFIX. Section 3.1.1 specifies the additional flags. Existing encodings and AIR ids remain valid.
 - 2027-01-01: rule 14 names the two `Config.WF` conditions `6 <= dF` and `f = n - 4` of the Lean configuration predicate; the derived configuration satisfies both by construction and `register::config_wf` checks them.
 - 2027-01-01: **format version 2, one mechanism with three feature flags.** The header word at byte 10 (reserved, 0, in version 1) holds the version-2 feature flags: bit 0 `FLAG_PREFIX` (prefix masking, section 3.1.1), bit 1 `FLAG_LANES` (the `LANES` instruction, section 4.10), bit 2 `FLAG_RUNS` (run-encoded copy tables, section 3.8.1). The features are independent: a version-2 description sets any non-empty subset, and each flag changes only its own part of the format. A version-1 description validates, registers and evaluates exactly as before (same bytes, same AIR id); a version-1 description with a flag or a version-2 form is rejected. So that one AIR has one byte string, version 2 requires at least one flag, `FLAG_LANES` is set exactly when the program has a `LANES`, and `FLAG_RUNS` requires a table (error `Reserved`). The two forms of this change:
   1. *Compiled copy tables* (section 3.8.1). Each LogUp table lists its entries as runs: one 8-byte header `(side, lo, window, cond, cond_pub, count)` followed by `count` 6-byte `(block, tag_delta)` pairs. The run list is the declared link set itself, not a second copy of it: the validator requires the one canonical run list of the entry set (runs strictly increasing in `(side, lo, window, cond, cond_pub)`, blocks strictly increasing inside a run and distinct inside a `(side, lo)` group, counts at least 1 and summing to `n_entries`), so a schedule that differs from the declared links cannot be written, and two byte strings with one link set cannot both validate. The interpreter's LogUp loop adds the block selectors of a run without a branch and tests the entry condition once per run. Added validity rules: those of section 3.8.1 (rule 2).
@@ -55,11 +59,12 @@ The program (section 4) writes a list of constraint values `C_0, C_1, ..., C_{k-
     eq(zeta, alpha) = prod_{j<n} (1 - zeta_j - alpha_j + 2 zeta_j alpha_j),
     zeta_j = ch[zc + j],   theta = ch[theta_index].
 
-For prefix masking multiply the entire result above by `1 - alpha_0`,
-including the sum terms. On the Boolean cube this keeps exactly rows
-0 through `2^(n-1) - 1`. A successor from the final active row reads
-row `2^(n-1)`. Disable that transition explicitly if the relation ends
-at the last active row.
+With FLAG_PREFIX multiply the entire result above, including the sum
+terms, by the multilinear extension of the active row indicator. The
+implicit half uses `1 - alpha_0`. An explicit interval uses B(A,alpha)
+from [SPARSE-MASKING](../aspis-stark/SPARSE-MASKING.md). For disjoint
+runs sum B(h,alpha)−B(l,alpha) over [l,h). A successor at h−1 reads h.
+Disable that transition explicitly if the relation ends there.
 
 `C_0` carries `theta^0`. Only the value of `result` is defined; the order of field operations inside an instruction is not part of the format, because every operation is exact in `F`.
 
@@ -79,16 +84,16 @@ with no padding and nothing after `Program`.
 |---|---|---|
 | magic | 8 bytes | `ASPISAIR` |
 | version | u16 | 1 or 2 |
-| flags | u16 | 0 in version 1; in version 2 a non-empty subset of `FLAG_PREFIX = 1`, `FLAG_LANES = 2`, `FLAG_RUNS = 4`, no other bit |
+| flags | u16 | 0 in version 1; in version 2 a non-empty subset of `FLAG_PREFIX = 1`, `FLAG_LANES = 2`, `FLAG_RUNS = 4`, `FLAG_INTERVAL = 8`, `FLAG_ACTIVE_RUNS = 16`, `FLAG_DECLARED = 32`, subject to section 3.1.1 |
 | total_len | u32 | length of the whole description in bytes, `<= 65536` |
 
 The directory holds eight `u32` values: the byte lengths of the sections Shape, Protocol, PublicInputs, Constants, Poseidon2, RowSets, LogUpTables and Program, in that order. Each length equals the number of bytes that the section's own grammar consumes, and `48 + sum of the eight lengths = total_len`.
 
-#### 3.1.1 Prefix masking
+#### 3.1.1 Prefix masking and author-declared placement
 
 Flag `FLAG_PREFIX` (bit 0 of the flags word at byte 10) is set exactly
 when `Desc.masked` is true. It changes the relation, AIR id and opening
-weights, and is independent of `FLAG_LANES` and `FLAG_RUNS`. `validate` requires all of the
+weights, and is independent of `FLAG_LANES` and `FLAG_RUNS`. With neither layout flag, `validate` requires the
 following in addition to the section rules.
 
 * Set `zk = 1`, `n_c1 = 1`, `mask_col = n_cols - 1` and `n_c2 >= 2`.
@@ -101,15 +106,40 @@ following in addition to the section rules.
   `N >= n (sumcheck_degree + 1) + p - 1 + 4 queries`.
   The prover separately checks rank at the actual challenge values.
 
+The two layout flags require FLAG_PREFIX and exclude one another. They
+extend Shape immediately after tau. All endpoints are little-endian u32.
+
+* FLAG_INTERVAL appends A with 0 < A < N and selects [0,A).
+* FLAG_ACTIVE_RUNS appends one to eight pairs [l,h), with 0 ≤ l < h < N
+  and each h strictly below the next l. The section length gives the
+  count. A single run beginning at zero uses FLAG_INTERVAL.
+
+Keep the reserved column rules and D capacity above. Every copy endpoint
+must be active. Let t be the least number of trailing zero bits of a
+nonzero endpoint. Require each xor mask below 2^t. Remove all active
+rows and, when a successor opening exists, each h from the available
+padding. At the explicit half always remove h. Require at least
+`5p + 4 queries` remaining rows and at least `queries` of them for
+each possible value of the base-four digit at tau[0]. This replaces the
+implicit half's counts and tau test. The explicit half has the same
+semantics as the implicit half and carries a different layout flag.
+
 Registration applies the same scope and numeric checks to the resulting
 counts. The prefix semantics require a further Lean refinement. The
 protocol field `zk` alone selects only the layout. After validation,
-`Air::weights()` selects the zero functional without `FLAG_PREFIX` and the
+`Air::weights()` selects the zero functional without either masking mode and the
 additive mask functional of [ZK-DESIGN.md](../aspis-stark/ZK-DESIGN.md)
 with it. The prefix gate multiplies the combined value (section 2) after the
 program runs: the program, and so rules S8 to S11 (including S9's fixed
 tail), are read on the same bytes with or without the flag; `LANES` reads
 registers only, so it cannot load the reserved columns.
+
+FLAG_DECLARED excludes FLAG_PREFIX, FLAG_INTERVAL and FLAG_ACTIVE_RUNS.
+It leaves `Desc.masked` false and sets `Desc.declared` to a boundary bitmap
+and coefficient placement. The layout uses D and the existing mask slots,
+with no extra gate or reserved U,V. The wire grammar and validation rules
+are in [OWN-MASK.md](../aspis-stark/OWN-MASK.md#wire-and-registration).
+The author supplies the padding sampler and rank guard.
 
 ### 3.2 Shape
 
@@ -123,7 +153,7 @@ registers only, so it cannot load the reserved columns.
 | openings | `n_open` x (kind u8, param u32) | table in section 2; opening 0 is identity; no two openings are equal |
 | tau | `n / 2` x u8 | a permutation of `0 .. n/2` |
 
-Columns `0 .. n_base` are base-field (M31) columns committed in tree C1; columns `n_base .. n_base + n_c2` are extension (F) columns committed in tree C2; the last `n_c1` columns are extension columns committed in tree C1 after the base lanes. The distinction matters to the commitment and opening in the verifier core; the interpreter treats all evaluations as elements of `F`. `tau` is the digit permutation between coefficient order and row order of the verifier core (`row = OR_d digit_d(j) << 2 tau[d]`); the interpreter does not read it. Section length: `8 + 5 n_open + n/2`.
+Columns `0 .. n_base` are base-field (M31) columns committed in tree C1; columns `n_base .. n_base + n_c2` are extension (F) columns committed in tree C2; the last `n_c1` columns are extension columns committed in tree C1 after the base lanes. The distinction matters to the commitment and opening in the verifier core; the interpreter treats all evaluations as elements of `F`. `tau` is the digit permutation between coefficient order and row order of the verifier core (`row = OR_d digit_d(j) << 2 tau[d]`); the interpreter does not read it. The section has `8 + 5 n_open + n/2` bytes plus the layout suffix of section 3.1.1.
 
 ### 3.3 Protocol
 
@@ -400,7 +430,7 @@ Rules 4 to 8 make every register, column, challenge, public, constant, table and
 
 ### 5.1 Registration checks
 
-`register` accepts a byte string exactly when `validate` accepts it and rules S1 to S10 and 14 hold. S1 to S7 are the static rules of `proofs/v2/starkgen/AIR-LEAN-INTERFACE.md` section 3, used by the parametrised Lean model; S8 to S11 are the rules `s8` to `s11` of `proofs/v2/starkgen/StarkGen/Bytecode/Checks.lean` (S11 is part of rule 11); rule 14 is the model's numeric 128-bit check. Each of S1 to S5, S8 to S10 and 14 has rejecting tests in `tests/register.rs`, with descriptions that `validate` accepts; S11 is rejected by `validate` in the same file. `tests/register.rs` (`s8_s11_differential`) and `crates/aspis-stark-air-payment-tests/tests/payment_scope.rs` compare `register` with a transcription of the four Lean predicates (`tests/common/lean_scope.rs`) on randomly mutated descriptions. "Identity opening" means an opening of kind identity.
+`register` accepts a byte string exactly when `validate` accepts it and rules S1 to S10, 14 and 15 hold. S1 to S7 are the static rules of `proofs/v2/starkgen/AIR-LEAN-INTERFACE.md` section 3, used by the parametrised Lean model; S8 to S12 are the rules `s8` to `s12` of `proofs/v2/starkgen/StarkGen/Bytecode/Checks.lean` (S11 is part of rule 11, and S12 is checked at the end of `validate`); rule 14 is the model's numeric 128-bit check. Each of S1 to S5, S8 to S10 and 14 has rejecting tests in `tests/register.rs`, with descriptions that `validate` accepts; S11 and S12 are rejected by `validate` and `register` in the same file. `tests/register.rs` (`s8_s11_differential`) and `crates/aspis-stark-air-payment-tests/tests/payment_scope.rs` compare `register` with a transcription of the Lean predicates (`tests/common/lean_scope.rs`) on randomly mutated descriptions. "Identity opening" means an opening of kind identity.
 
 - **S1 (shape).** `zk = 1`, `n_c1 = 1` and `mask_col = n_base + n_c2` (the last column): base columns, then helper (C2) columns, then the mask column.
 - **S2 (outputs).** `helpers <= 64`. (`1 <= lanes <= 1024` is rule 10.)
@@ -413,10 +443,12 @@ Rules 4 to 8 make every register, column, challenge, public, constant, table and
 Rules S8 to S10 read registers by the last instruction that wrote them. A register is *clean* when that instruction is `LDCOL`/`LDCOLS` of a base column (`col < n_base`, at any opening), `SELPROD`, `LDPUB`, `LDK`, `ROWSEL`, or any other instruction (`SELSUM` included) whose input registers are all clean; registers 0 and 1 are clean. `LDCH`/`LDCHS` outputs are never clean; a `LOGUP` output is not clean. "The `SELPROD` blocks of split `nl`" are the registers `hi + i`, `i < 2^(n - nl)`, each last written as output `i` of `SELPROD · 0 (n - nl)`, and `lo + i`, `i < 2^nl`, each last written as output `i` of `SELPROD · (n - nl) nl`.
 
 - **S8 (lanes).** Without a table every `EMIT`ted register is clean. With a table there are at least two `EMIT`s, every `EMIT` but the last two is of a clean register, and the last two `EMIT` the `LOGUP` outputs `d[0]` and `d[1]`, in that order, while they hold them. Consequently no lane reads theta, zeta, mu, eta, a copy challenge outside `LOGUP`, a helper column or the mask column (finding F1: a lane `-theta y` followed by `y` cancels inside the theta-combination).
-- **S9 (sum term).** Without a table there is no `EMITSUM`. With a table the program ends with exactly the seven instructions `LDCH m (n + 5); SQR m2 m; SUB na 1 act; FMA c m2 na m; FMA hc m2 h_2 h_1; MUL s c hc; EMITSUM s`, where `act`, `h_1`, `h_2` are the `LOGUP` operands, no other instruction is an `EMITSUM`, `act`, `h_1`, `h_2` differ from `m`, `m2`, `na`, `c`, `hc`, and `m2 != m`, `na != m`, `na != m2`, `c != m2`, `hc != c`, and no instruction between the `LOGUP` and these seven writes `act`, `h_1` or `h_2`. The sum term is then `mu h_1 + mu^2 (1 - act) h_1 + mu^3 h_2 + mu^4 (1 - act) h_2` (finding F2: without it the LogUp balance is not checked). Of the two implementations proposed in `BYTECODE.md`, `register` checks the fixed instruction sequence rather than having the interpreter append the term: the evaluation semantics, the prover and the payment AIR's bytes stay as they are.
+- **S9 (sum term).** Without a table there is no `EMITSUM`. With a table the program ends with exactly the seven instructions `LDCH m (n + 5); SQR m2 m; SUB na 1 act; FMA c m2 na m; FMA hc m2 h_2 h_1; MUL s c hc; EMITSUM s`, where `act`, `h_1`, `h_2` are the `LOGUP` operands, no other instruction is an `EMITSUM`, `act`, `h_1`, `h_2` differ from `m`, `m2`, `na`, `c`, `hc`, and `m2 != m`, `na != m`, `na != m2`, `c != m2`, `hc != c`, and no instruction between the `LOGUP` and these seven writes `act`, `h_1` or `h_2`. In addition, the two `LOGUP` helper operands `h_1` and `h_2` must be loaded at an identity opening from two distinct helper columns (`n_base <= col(h_1) < n_base + n_c2`, `n_base <= col(h_2) < n_base + n_c2`, `col(h_1) != col(h_2)`); otherwise registration fails with `Error::ScopeHelperAlias` (custom code `0x126`). The sum term is then `mu h_1 + mu^2 (1 - act) h_1 + mu^3 h_2 + mu^4 (1 - act) h_2` (finding F2: without it the LogUp balance is not checked). Of the two implementations proposed in `BYTECODE.md`, `register` checks the fixed instruction sequence rather than having the interpreter append the term: the evaluation semantics, the prover and the payment AIR's bytes stay as they are.
 - **S10 (selectors and activity).** At the `LOGUP`, with `nl` the table's split, `hi` and `lo` are the `SELPROD` blocks of split `nl`; `act` is register 1, or was last written by `SELSUM set hi' lo'` where row set `set` has split `nl`, contains the row `block * 2^nl + lo` of every table entry, and at that `SELSUM` the blocks `hi'`, `lo'` were the `SELPROD` blocks of split `nl`; every window register `z[i]` is clean (finding F3: `act = 0` voids the copy check). A later write to any one register of the `hi` or `lo` block breaks S10.
 - **S11 (degrees).** Rule 11 as stated in section 5 (finding F4: a sum term `x^256` had the computed degree 255).
+- **S12 (transcript domains).** `1 <= seed_len <= 160` and `5 <= opening_len <= 255`. Let `p` be the byte length of the public-input buffer (`4 n_small + 20 (n_pub - n_small)`), `S_b = seed_len + 69 + p` (AIR-bound seed length), `S_u = seed_len + 37 + p` (unbound seed length), `O = opening_len + 33` (opening initialisation length), `t_b` the first two bytes of `seed_domain || [1]`, `t_u` the first two bytes of `seed_domain || [0]`, and `t_o` the first two bytes of `opening_domain`. Every initialisation length (`S_b`, `S_u`, `O`) must exceed 37 (separating it from 33- to 37-byte short stream requests and OOD advances), must not equal any framed absorption length in `{39, 71, 59, 39 + 20 sumcheck_degree, 39 + 20 (n_open + 1) n_cols, 38 + 20 ood_points n_cols, 78, 278, 310, 38 + 40 * 2^(n - 4), 38, 118}`, and must not match `(length, prefix)` of any Merkle node: parent `(66, [0x52, 2])`, C1 leaf `(34 + 16 n_base + 80 n_c1, [0x10, 0x71])`, C2 leaf `(34 + 80 n_c2, [0x10, 0xf1])`, or folded leaf `(194, [0x10, 0x72])`. Neither `(S_b, t_b)` nor `(S_u, t_u)` may equal `(O, t_o)`. Checked after all prior rules of `validate`; violations fail with `Error::ScopeDomains` (discriminant `39`, custom code `0x127`).
 - **14.** `config_ok128(description)` holds: `Config.ok128 (Config.withM31 cfg)` of `proofs/v2/starkgen/StarkGen/Registration.lean`, for the model configuration `cfg` built from the description: `n = log_rows`, `cols = n_cols`, `base = n_base`, `dR = sumcheck_degree`, `lanes`, `helpers`, `links`, `dLink = link_degree`, `openings = n_open + zk`, `k = ood_points`, `q = queries`, and the geometry derived from `n` and `log_blowup` as in `AIR-LEAN-INTERFACE.md` section 4 (`dO = 2^n`, `N_0 = 2^(n + log_blowup)`, `N_1 = N_0/4`, `N_2 = N_1/4`, `d_1 = 2^n/4 - 1`, `d_2 = 2^n/16 - 1`, `dF = 6`, `f = n - 4`; `T_0` least with `121 dO N_0 <= 100 T_0^2`, `T_2 = ceil(T_0/16)`, `T_1 = 4 T_2`; `K_i = ceil(1331 D_i N_i^2 / (3 d_i))` with `D_0 = 1`, `D_1 = D_2 = 3`, `d_0 = dO`; `L = floor(N_0 (T_0 - dO) / (T_0^2 - N_0 dO))`). The predicate is the conjunction of `Config.WFc` (which includes `6 <= dF` and `f = n - 4`; the derivation above sets both, and `register::config_wf` checks them explicitly), `T_1 - 1 <= N_1`, `q <= T_1 - 1`, `0 < N_1` and `upper <= 2^-128`, where `upper` is the sum of the fifteen transcript charges with the query charge replaced by `((T_1 - 1)/N_1)^q`, and the atoms are `a = A/2^256` with `A = ceil(2^256/p^5)`, `b = a^2`, `c = A/(2^256 - p A)`. `src/ok128.rs` decides `upper <= 2^-128` in integers after multiplying both sides by `(2^256 - p A)^k 2^M`; an intermediate over 3072 bits rejects. `tests/ok128.rs` checks the derived `L`, `T_0`, `T_1`, `T_2` and the integer part of the bits against the six rows of the table in `proofs/v2/starkgen/STARKGEN.md` at 30, 70 and 100 columns, and `StarkGen.v2` (133 bits). By this bound the payment AIR's configuration (139 links) is below `2^-133`.
+- **15 (Solana CPI public-input bound).** `public_buffer_len(air) = 4 (n_base_pub + n_bit_pub) + 20 n_ext_pub <= MAX_PUBLIC_INPUT_BYTES` (`10,239` bytes = Solana `MAX_CPI_INSTRUCTION_DATA_LEN` `10,240` minus the 1-byte `TAG_VERIFY` opcode prefix; largest achievable multiple of 4 is `10,236` bytes). Larger buffers cannot be passed to `VERIFY` over CPI and are rejected by `register` with `Error::PublicTypes` (`0x108`). This makes Rust registration strictly narrower than the Lean bytecode predicate (which bounds only `n_pub <= 4096`), preserving all Lean soundness theorems for every registered description.
 
 ### 5.2 Answers to the questions of the Lean interface
 
@@ -434,11 +466,15 @@ Rules S8 to S10 read registers by the last instruction that wrote them. A regist
 For each register the validator keeps a vector `deg[0..n]` bounding the degree of the register's value as a polynomial in each coordinate `alpha_j`. Constants, public inputs and challenges have degree 0. `LDCOL` of an identity or xor opening has degree 1 in every coordinate; of the successor opening, degree `j + 1` in `alpha_j`. `SELPROD` outputs have degree 1 in the coordinates `first .. first + len` and 0 elsewhere; `ROWSEL` degree 1 everywhere. Addition, subtraction, `SUM`, `LINC`, `LANES`, `SEL`, `PACK4` and the window sums take the coordinate-wise maximum; multiplication adds; `SQR` doubles; `SQSUB` doubles; the S-box multiplies by 5; `E` and `I` give every lane the maximum over all lanes. `POS2`, `SELSUM`, `DOTS` and `LOGUP` follow their definitions in section 4 with these rules. Degrees saturate at 255. The bound is
 
     max_j (max( deg_eq_j + max_i deg(C_i)_j , max_t deg(S_t)_j ) + gate_j),
-    deg_eq_j = 1,   gate_j = 1 if FLAG_PREFIX is set and j = 0, otherwise 0,
+    deg_eq_j = 1,   gate_j = 1 if FLAG_PREFIX is set and j < n−t, otherwise 0,
 
-and it must not exceed `sumcheck_degree`. For the V2 payment AIR the bound is 27, the degree of the V2 sumcheck round polynomials.
+where t is defined in section 3.1.1 and equals n−1 for the implicit half. The bound must not exceed `sumcheck_degree`. For the V2 payment AIR the bound is 27, the degree of the V2 sumcheck round polynomials.
 
 ## 7. Static compute-unit ceiling
+
+For an explicit active set add an estimated `500 + 400 n` CU for each
+nonzero endpoint to the original cost below. See the instruction
+profiles in [SPARSE-MASKING](../aspis-stark/SPARSE-MASKING.md).
 
 `cu_ceiling(desc)` is the sum of a setup and epilogue term (`SETUP + EQ_TERM n` plus a per-input cost of the public-input decoding, plus `MASK_GATE = 500` with `FLAG_PREFIX`), one term per instruction depending on its opcode, operand counts and the form of its scalars (constant or public input), the per-table and per-row-set terms of the macro-instructions, and the gate ledger: a gated `DOTS` or `LANES` term is charged its closed cost in its instruction and its further open cost to its bit input under the gate value that opens it, and for each bit input the ceiling adds the larger of the two totals (the costlier value of that bit). `cu::instruction_cost(air, i)` is the ceiling of instruction `i` alone with every gated term open. The coefficients are the largest cost measured on sBPF v3 over both overflow-check settings and adversarial operands, plus 3 per cent; their values and the measurements are in `CU.md`, and `src/cu.rs` is the reference implementation. The verifier program charges the opening weights of the prefix mask separately (`mask_cost`). A description whose ceiling exceeds 1,400,000 is rejected.
 
@@ -455,8 +491,9 @@ Written against the version-1 semantics of `proofs/v2/starkgen/StarkGen/Bytecode
 **Prefix flag.** `masked → version = 2`.
 Apply section 3.1.1 in the validator, the section 2 gate after combining
 the lanes, and the section 6 degree increment. The copy relation and
-helper sums range over the prefix. The additional C2 columns have no
-sum obligations.
+helper sums range over the active set. Represent the layout by the implicit
+half, an endpoint or a list of endpoint pairs. The additional C2 columns
+have no sum obligations.
 
 **A.1 Version.** `Description` gains `version : Fin 3` (1 or 2). A `Description` decoded from a version-1 byte string has `version = 1`, no flag and no `lanes` instruction (`validOk` adds `¬ d.lanesOk → ∀ i ∈ d.code, i.isV1`).
 

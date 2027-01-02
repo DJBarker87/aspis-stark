@@ -48,10 +48,6 @@ variable {E : Type} [Field E]
 /-- Row number of a model row: `(tail, a, b) ↦ 16 tail + 4 a + b`. -/
 def rowIdx {c : Config} (r : IOP.Row c) : ℕ := (r.1.1.val * 4 + r.1.2.val) * 4 + r.2.val
 
-/-- `eq_row(y, k)` at a point of `E^n`. -/
-def eqAt (n : ℕ) (y : Fin n → E) (k : ℕ) : E :=
-  ∏ j : Fin n, pick (k.testBit (n - 1 - j.val)) (y j)
-
 /-- The successor map `s(x)`: `s_j = x_j + c_j - 2 x_j c_j` with the carry
 `c_j = prod_{k > j} x_k` (format section 2). -/
 def succPt (n : ℕ) (x : Fin n → E) : Fin n → E := fun j =>
@@ -226,7 +222,7 @@ def maskAt {c : Config} (zk : ZkWeights c E K) (t : IOP.Trace c E) (x : Fin c.n 
 theorem nOpen_le : d.shape.nOpen ≤ (cfgOf d).openings := Nat.le_add_right _ _
 
 def padding (r : IOP.Row (cfgOf d)) : Bool :=
-  d.masked && (rowIdx r).testBit (d.shape.n - 1)
+  d.masked && !containsRow (intervals d) (rowIdx r)
 
 /-- The denotation of a description. -/
 def airOf (pub : ℕ → E) (bit : ℕ → Bool) (ξ : E) (D : IOP.Geometry (cfgOf d) I₂ B E K)

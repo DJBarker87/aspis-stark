@@ -1,9 +1,21 @@
 //! The circuit-specific interfaces: constraint evaluation and (optionally) the
 //! mask and boundary weights. See `INTERFACE.md`.
 
-use crate::config::Config;
+use crate::config::{Config, ConfigMeta};
 use crate::error::EvalError;
 use crate::field::F;
+
+/// Nested-borrow-free constraint evaluator taking flat pre-concatenated public bytes.
+/// Used by the translated on-chain verifier [`crate::verify_flat`] and prover.
+pub trait FlatEvaluator {
+    fn evaluate_flat(
+        &self,
+        public: &[u8],
+        claims: &[F],
+        point: &[F],
+        challenges: &[F],
+    ) -> Result<F, EvalError>;
+}
 
 /// Circuit-specific constraint evaluation at the sumcheck point.
 ///
@@ -51,10 +63,20 @@ pub trait ZkWeights {
     fn accumulate(&self, cfg: &Config, m: &mut [[F; 4]; 4], alpha: &[F], eq: &[F], k_mask: F);
 }
 
+/// Borrow-free opening weights trait taking [`ConfigMeta`] (used by [`crate::verify_flat`]).
+pub trait ZkWeightsMeta {
+    fn accumulate_meta(&self, meta: &ConfigMeta, m: &mut [[F; 4]; 4], alpha: &[F], eq: &[F], k_mask: F);
+}
+
 /// Zero weights for a disabled mask. With `zk = None` the core skips this call.
 pub struct NoZk;
 
 impl ZkWeights for NoZk {
     #[inline(always)]
     fn accumulate(&self, _cfg: &Config, _m: &mut [[F; 4]; 4], _alpha: &[F], _eq: &[F], _k_mask: F) {}
+}
+
+impl ZkWeightsMeta for NoZk {
+    #[inline(always)]
+    fn accumulate_meta(&self, _meta: &ConfigMeta, _m: &mut [[F; 4]; 4], _alpha: &[F], _eq: &[F], _k_mask: F) {}
 }

@@ -42,7 +42,7 @@ theorem airLaws_of [Fintype I₂] [Fintype E] (hf : Nat.card E = (2^31-1)^5)
     exact ⟨summand pub bit ξ t z θ y μ η zk,
       terminal_value pub bit ξ t z θ y μ η D zk hreg.2.1,
       boolean_total pub bit ξ t z θ y μ η D zk hreg.1 hreg.2.1 scope.1 scope.2.1,
-      summand_degree pub bit ξ t z θ y μ η zk hreg.1 scope.2.2.2 mask⟩
+      summand_degree pub bit ξ t z θ y μ η zk hreg.1 scope.2.2.2.1 mask⟩
   · intro t z
     exact copy_equations pub bit ξ D zk t (IOP.baseOf (cfgOf d) t) z hf hreg scope hn
       (IOP.baseOf_eq (cfgOf d) t) shape

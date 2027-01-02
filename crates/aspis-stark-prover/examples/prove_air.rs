@@ -15,7 +15,7 @@
 
 use aspis_stark::Digest32;
 use aspis_stark_air::builder::encode;
-use aspis_stark_prover::air::{prove_air, AirEvaluator, AirRandomness};
+use aspis_stark_prover::air::{try_prove_air_fresh, AirEvaluator};
 use aspis_stark_prover::demo::{chain_air_tight, chain_trace, fib_air, fib_trace, masked_chain, masked_fib, pub_bytes};
 use aspis_stark_prover::trace::TraceFile;
 use aspis_stark_prover::Sha256;
@@ -51,13 +51,22 @@ fn main() {
                 eprintln!("air: {e:?}");
                 exit(2)
             });
-            let mut seed = [0u8; 32];
-            std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut seed)).expect("urandom");
+            let mut rng = std::fs::File::open("/dev/urandom").expect("urandom");
             let t = std::time::Instant::now();
-            match prove_air(&air_b, &[&public], &tr.base, &tr.c1_ext, &AirRandomness::Seed(seed), false, Sha256) {
-                Ok((proof, tm)) => {
-                    std::fs::write(&a[5], &proof).expect("write proof");
-                    eprintln!("proof {} bytes in {:.3} s ({tm:?})", proof.len(), t.elapsed().as_secs_f64());
+            match try_prove_air_fresh(&air_b, &[&public], &tr.base, &tr.c1_ext, false, Sha256, || {
+                let mut seed = [0u8; 32];
+                rng.read_exact(&mut seed)?;
+                Ok::<[u8; 32], std::io::Error>(seed)
+            }) {
+                Ok(res) => {
+                    std::fs::write(&a[5], &res.proof).expect("write proof");
+                    eprintln!(
+                        "proof {} bytes in {:.3} s (attempts={}, {:?})",
+                        res.proof.len(),
+                        t.elapsed().as_secs_f64(),
+                        res.attempts,
+                        res.timings
+                    );
                 }
                 Err(e) => {
                     eprintln!("prove: {e:?}");

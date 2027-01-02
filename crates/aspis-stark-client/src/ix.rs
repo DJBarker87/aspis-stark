@@ -13,11 +13,12 @@ pub const SYSTEM_PROGRAM: Address = Address::new_from_array([0; 32]);
 pub const UPLOAD_WRITE: u8 = 0x01;
 pub const UPLOAD_CLOSE: u8 = 0x02;
 
-/// Example caller: `CHECK` tag, public-input sources and record size.
+/// Example caller: `CHECK` and `DELEGATE` tags, public-input sources and record size.
 pub const CALLER_CHECK: u8 = 0x01;
+pub const CALLER_DELEGATE: u8 = 0x02;
 pub const SOURCE_ACCOUNT: u8 = 1;
 pub const SOURCE_INLINE: u8 = 2;
-pub const RECORD_BYTES: usize = 73;
+pub const RECORD_BYTES: usize = 105;
 /// Seed of the payer's record account of the example caller.
 pub const RECORD_SEED: &str = "aspis-stark-record";
 
@@ -103,8 +104,18 @@ pub enum PublicSource<'a> {
     Account(Address),
 }
 
-/// The example caller's `CHECK` instruction.
-pub fn caller_check(programs: &Programs, air_id: &[u8; 32], air: &Address, proof: &Address, record: &Address, public: PublicSource<'_>) -> Instruction {
+/// The example caller's `CHECK` instruction. `authority` must sign and either own `record`
+/// (`create_with_seed(authority, RECORD_SEED, programs.caller) == record`) or equal its
+/// single-use delegate stored via [`caller_delegate`].
+pub fn caller_check(
+    programs: &Programs,
+    air_id: &[u8; 32],
+    air: &Address,
+    proof: &Address,
+    record: &Address,
+    authority: &Address,
+    public: PublicSource<'_>,
+) -> Instruction {
     let mut data = Vec::with_capacity(34 + 64);
     data.push(CALLER_CHECK);
     data.extend_from_slice(air_id);
@@ -113,6 +124,7 @@ pub fn caller_check(programs: &Programs, air_id: &[u8; 32], air: &Address, proof
         AccountMeta::new_readonly(*air, false),
         AccountMeta::new_readonly(*proof, false),
         AccountMeta::new(*record, false),
+        AccountMeta::new_readonly(*authority, true),
     ];
     match public {
         PublicSource::Inline(p) => {
@@ -125,6 +137,19 @@ pub fn caller_check(programs: &Programs, air_id: &[u8; 32], air: &Address, proof
         }
     }
     Instruction { program_id: programs.caller, accounts, data }
+}
+
+/// The example caller's `DELEGATE` instruction: authorizes `delegate` (or clears delegation
+/// when `[0; 32]`) to invoke `CHECK` once against `owner`'s record account.
+pub fn caller_delegate(programs: &Programs, record: &Address, owner: &Address, delegate: &Address) -> Instruction {
+    let mut data = Vec::with_capacity(33);
+    data.push(CALLER_DELEGATE);
+    data.extend_from_slice(delegate.as_ref());
+    Instruction {
+        program_id: programs.caller,
+        accounts: vec![AccountMeta::new(*record, false), AccountMeta::new_readonly(*owner, true)],
+        data,
+    }
 }
 
 /// `ComputeBudget` instructions (`SetComputeUnitLimit`, `RequestHeapFrame`) for a

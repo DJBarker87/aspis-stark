@@ -11,8 +11,9 @@ import {
   type Address,
   type Instruction,
 } from '@solana/kit';
-import { PACKET_BYTES } from './constants.js';
+import { CHUNK_BYTES, PACKET_BYTES, SYSTEM_PROGRAM_ID, WRITE_COMPUTE_UNITS } from './constants.js';
 import { AspisStarkError } from './errors.js';
+import { computeBudgetInstructions, uploadWriteInstruction } from './instructions.js';
 import type { AspisSigner } from './types.js';
 
 const txEncoder = getTransactionEncoder();
@@ -57,6 +58,58 @@ export function buildUnsignedTransaction(params: {
     );
   }
   return wire;
+}
+
+/**
+ * Computes the maximum staging `WRITE` chunk byte length (capped at `maxChunkBytes`,
+ * default `CHUNK_BYTES = 960`) such that the compiled legacy transaction with the
+ * actual instruction set (including ComputeBudget priority-fee instructions and
+ * distinct fee-payer/payer accounts) stays within `PACKET_BYTES` (1,232 bytes).
+ */
+export function computeWriteChunkBytes(params: {
+  feePayer: Address;
+  payer: Address;
+  targetAccount: Address;
+  uploadProgram: Address;
+  seed: string;
+  priorityFeeMicroLamports?: bigint;
+  maxChunkBytes?: number;
+}): number {
+  const cap = params.maxChunkBytes ?? CHUNK_BYTES;
+  const probeLen = Math.min(128, cap);
+  const wireLen = (len: number): number => {
+    const ixs: Instruction[] = [];
+    if (params.priorityFeeMicroLamports !== undefined && params.priorityFeeMicroLamports > 0n) {
+      ixs.push(
+        ...computeBudgetInstructions({
+          computeUnitLimit: WRITE_COMPUTE_UNITS,
+          priorityFeeMicroLamports: params.priorityFeeMicroLamports,
+        }),
+      );
+    }
+    ixs.push(
+      uploadWriteInstruction({
+        uploadProgram: params.uploadProgram,
+        targetAccount: params.targetAccount,
+        payer: params.payer,
+        seed: params.seed,
+        offset: 0,
+        chunk: new Uint8Array(len),
+      }),
+    );
+    return buildUnsignedTransaction({
+      feePayer: params.feePayer,
+      lifetime: { blockhash: SYSTEM_PROGRAM_ID, lastValidBlockHeight: 0n },
+      instructions: ixs,
+      checkPacketLimit: false,
+    }).length;
+  };
+  const base = wireLen(probeLen);
+  let size = Math.min(cap, Math.max(1, probeLen + (PACKET_BYTES - base)));
+  while (size > 1 && wireLen(size) > PACKET_BYTES) {
+    size -= 1;
+  }
+  return size;
 }
 
 /**

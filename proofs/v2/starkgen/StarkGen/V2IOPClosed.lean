@@ -7,7 +7,7 @@ import StarkGen.IOPClosed
 `guarantee_v2_closed` and `false_bound_v2_closed` are the statements of
 `V2.Sound.IOP.guarantee` and `V2.Sound.IOP.false_bound` with the premise
 `BCH25_Theorem_4_6 K` removed. The proximity facts come from
-`guarantee_closed` / `false_bound_closed` (the ArkLib proof of BCH+25
+the three closed proximity lemmas (the ArkLib proof of BCH+25
 Theorem 4.6 behind `prox_circle`, `prox_first`, `prox_second`).
 
 Statement class: composed model theorems.
@@ -18,11 +18,15 @@ open scoped Classical
 open V2.Sound
 
 set_option linter.unusedSectionVars false
+set_option maxRecDepth 4096
 noncomputable section
 namespace StarkGen.IOP.AtV2
 
+attribute [local irreducible] modelFailure rowEvent
+
 variable {B E K : Type} [Field B] [Field E] [Field K]
 
+attribute [-instance] Fintype.decidablePiFintype in
 /-- Composed model theorem: `V2.Sound.IOP.guarantee` without `BCH25_Theorem_4_6 K`. -/
 theorem guarantee_v2_closed (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.Air E K)
     (m : Finset E) [Nonempty (Outside m)] [Fintype E] [Fintype K]
@@ -36,18 +40,14 @@ theorem guarantee_v2_closed (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.
     prob (event fun r : V2.Sound.IOP.Coins D m =>
       V2.Sound.IOP.Unexplained D A m (V2.Sound.IOP.run D m P r) r scan perm air) ≤ R ∧
     R < unit133 := by
-  have gen := guarantee_closed v2 (geo D) (airOf A) m (stratTo D m p) (scanOf scan) perm
-    (relOf air) (proverTo D m P) v2_wf (codes_to D C) (rowLayout_to D A rows)
-    (laws_to D m A p P laws) (Fintype.card_fin _)
-    (field_atom hf) (extension_atom hg hf) (outside_atom m hm hf)
-  rw [v2_errorBound] at gen
-  refine ⟨le_trans (prob_le_of_equiv (tapeEquiv D m) fun r hr => ?_) gen,
-    v2_errorBound ▸ v2_errorBound_lt⟩
-  show Unexplained v2 (geo D) (airOf A) m (run v2 (geo D) m (proverTo D m P) (tapeTo D m r))
-    (tapeTo D m r) (scanOf scan) perm (relOf air)
-  rw [run_to]
-  exact unexplained_to D m A _ r scan perm air hr
+  refine ⟨count_fixed D m p _ ?_ (prox_circle K v2_wf) (prox_first K v2_wf)
+    (prox_second K v2_wf) hf hg hm, v2_errorBound ▸ v2_errorBound_lt⟩
+  intro r hr
+  have h := identities_to D m A _ r p (laws r)
+  have bad := unexplained_to D m A _ r scan perm air hr
+  exact unexplained_row (rowLayout_to D A rows) bad v2_wf (codes_to D C) h
 
+attribute [-instance] Fintype.decidablePiFintype in
 /-- Composed model theorem: `V2.Sound.IOP.false_bound` without `BCH25_Theorem_4_6 K`. -/
 theorem false_bound_v2_closed (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.Air E K)
     (m : Finset E) [Nonempty (Outside m)] [Fintype E] [Fintype K]
@@ -60,17 +60,12 @@ theorem false_bound_v2_closed (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IO
     prob (event fun r : V2.Sound.IOP.Coins D m =>
       V2.Sound.IOP.FalseAcceptance D A m (V2.Sound.IOP.run D m P r) r) ≤ R ∧
     R < unit133 := by
-  have gen := false_bound_closed v2 (geo D) (airOf A) m (stratTo D m p)
-    (proverTo D m P) v2_wf (codes_to D C)
-    (laws_to D m A p P laws) (Fintype.card_fin _)
-    (field_atom hf) (extension_atom hg hf) (outside_atom m hm hf)
-  rw [v2_errorBound] at gen
-  refine ⟨le_trans (prob_le_of_equiv (tapeEquiv D m) fun r hr => ?_) gen,
-    v2_errorBound ▸ v2_errorBound_lt⟩
-  show FalseAcceptance v2 (geo D) (airOf A) m (run v2 (geo D) m (proverTo D m P) (tapeTo D m r))
-    (tapeTo D m r)
-  rw [run_to]
-  exact falseAcceptance_to D m A _ r hr
+  refine ⟨count_fixed D m p _ ?_ (prox_circle K v2_wf) (prox_first K v2_wf)
+    (prox_second K v2_wf) hf hg hm, v2_errorBound ▸ v2_errorBound_lt⟩
+  intro r hr
+  have h := identities_to D m A _ r p (laws r)
+  have bad := falseAcceptance_to D m A _ r hr
+  exact false_row bad v2_wf (codes_to D C) h
 
 /-- The closed statements are V2's statements with exactly one premise,
 `BCH25_Theorem_4_6 K`, removed. -/

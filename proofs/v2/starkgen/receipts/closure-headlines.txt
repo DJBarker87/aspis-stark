@@ -1,0 +1,15 @@
+import StarkGen.Bytecode.PaymentFrozen
+import StarkGen.Bytecode.PaymentHelpers
+import StarkGen.Bytecode.IntervalMasking
+
+#print axioms StarkGen.Bytecode.registered_concrete
+#print axioms StarkGen.Bytecode.Payment.payment_v1_sound
+#print axioms StarkGen.Bytecode.Payment.payment_v2_sound
+#print axioms StarkGen.Bytecode.Payment.to_v2_relation
+#print axioms StarkGen.Zk.Prefix.checked_masking
+#print axioms StarkGen.Zk.Prefix.interval_masking
+#print axioms StarkGen.Zk.Prefix.one_proof
+#print axioms StarkGen.Zk.Prefix.Source.fresh_campaign
+#print axioms StarkGen.Bytecode.Payment.hand_bounds
+#print axioms StarkGen.Bytecode.Payment.frozen_s9_v1
+#print axioms StarkGen.Bytecode.Payment.frozen_s9_v2

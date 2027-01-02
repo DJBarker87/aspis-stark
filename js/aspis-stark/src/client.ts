@@ -1,5 +1,6 @@
 import type { Address, Instruction } from '@solana/kit';
 import {
+  addressToBytes,
   bytesEqual,
   deriveAirPda,
   deriveCreateWithSeedAddress,
@@ -50,6 +51,7 @@ import {
 import {
   buildVerifyInstruction,
   callerCheckInstruction,
+  callerDelegateInstruction,
   computeBudgetInstructions,
   createAccountWithSeedInstruction,
   defaultVerifyBudgetInstructions,
@@ -68,7 +70,12 @@ import {
   resolveSessionKeyProtector,
 } from './session.js';
 import { createTemplatesApi } from './templates.js';
-import { buildUnsignedTransaction, extractSignatureFromWireTx, signTransactionBatch } from './tx.js';
+import {
+  buildUnsignedTransaction,
+  computeWriteChunkBytes,
+  extractSignatureFromWireTx,
+  signTransactionBatch,
+} from './tx.js';
 import type {
   AspisSigner,
   AspisStarkConfig,
@@ -285,7 +292,12 @@ export interface AspisStarkClient {
 
   /** Built-in demo circuit and witness generators (Fibonacci and Poseidon2-24 chain). */
   demo: {
-    circuit(kind: 'fib' | 'chain', logRows?: number, logBlowup?: number, queries?: number): Promise<Uint8Array>;
+    circuit(
+      kind: 'fib' | 'chain' | 'masked-fib' | 'masked-chain',
+      logRows?: number,
+      logBlowup?: number,
+      queries?: number,
+    ): Promise<Uint8Array>;
     fibWitness(logRows: number, a0: number, b0: number): Promise<{ trace: Uint8Array; publicInputs: Uint8Array }>;
     chainWitness(logRows: number, init: Uint32Array | readonly number[]): Promise<{ trace: Uint8Array; publicInputs: Uint8Array }>;
   };
@@ -356,7 +368,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       return { sweptLamports: 0n, remainingLamports: balance };
     }
     const sweepAmount = balance - sweepFee;
-    const life = params.lifetime ?? (await getCachedBlockhash(false));
+    const life = params.lifetime ?? (await getCachedBlockhash(true));
     const unsigned = buildUnsignedTransaction({
       feePayer: params.sessionKey.address,
       lifetime: life,
@@ -888,7 +900,15 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       const payer = signer.address;
       const { seed } = await stagingSeed('d', desc);
       const descAccount = await deriveCreateWithSeedAddress(payer, seed, programs.upload);
-      const totalChunks = Math.ceil(desc.length / CHUNK_BYTES);
+      const descChunkBytes = computeWriteChunkBytes({
+        feePayer: payer,
+        payer,
+        targetAccount: descAccount,
+        uploadProgram: programs.upload,
+        seed,
+        priorityFeeMicroLamports: priorityFee,
+      });
+      const totalChunks = Math.ceil(desc.length / descChunkBytes);
       const existingStaging = await rpc.getAccountInfo(descAccount, commitment);
       const needCreate = !existingStaging;
       if (existingStaging && (existingStaging.owner !== programs.upload || existingStaging.data.length !== desc.length)) {
@@ -898,7 +918,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
         );
       }
       const missingChunks = existingStaging
-        ? findDifferingChunks(desc, existingStaging.data).chunks
+        ? findDifferingChunks(desc, existingStaging.data, descChunkBytes).chunks
         : Array.from({ length: totalChunks }, (_, i) => i);
 
       const lifetime = await rpc.getLatestBlockhash();
@@ -935,7 +955,13 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           buildUnsignedTransaction({
             feePayer: payer,
             lifetime,
-            instructions: makeWriteInstructions(descAccount, payer, seed, ci * CHUNK_BYTES, chunkSlice(desc, ci)),
+            instructions: makeWriteInstructions(
+              descAccount,
+              payer,
+              seed,
+              ci * descChunkBytes,
+              chunkSlice(desc, ci, descChunkBytes),
+            ),
             label: `description write chunk ${ci}`,
           }),
         );
@@ -1073,7 +1099,10 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       }
 
       options.onProgress?.({ phase: 'proving', message: 'Generating Circle STARK proof in WebAssembly...' });
-      const { proof, proveMs, memoryBytes } = await wasm.prove(desc, trace, publicInputs, options.seed);
+      const { proof, attempts, proveMs, memoryBytes } = await wasm.prove(desc, trace, publicInputs, {
+        seed: options.seed,
+        seedSource: options.seedSource,
+      });
 
       options.onProgress?.({ phase: 'verifying-local', message: 'Verifying proof locally...', elapsedMs: proveMs });
       const tv0 = performance.now();
@@ -1091,6 +1120,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       const [airIdBytes, proofSha256] = await Promise.all([wasm.airId(desc), sha256(proof)]);
       return {
         proof,
+        attempts,
         airId: airIdBytes,
         airIdHex: toHex(airIdBytes),
         proofSha256,
@@ -1112,7 +1142,15 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       const { address: airAddress } = await deriveAirPda(programs.verifier, airIdBytes);
       const { seed, digest } = await stagingSeed('p', proof);
       const proofAccount = await deriveCreateWithSeedAddress(payer, seed, programs.upload);
-      const totalChunks = Math.ceil(proof.length / CHUNK_BYTES);
+      const writeChunkBytes = computeWriteChunkBytes({
+        feePayer: payer,
+        payer,
+        targetAccount: proofAccount,
+        uploadProgram: programs.upload,
+        seed,
+        priorityFeeMicroLamports: priorityFee,
+      });
+      const totalChunks = Math.ceil(proof.length / writeChunkBytes);
       const acc = await rpc.getAccountInfo(proofAccount, commitment);
       if (!acc) {
         return {
@@ -1137,7 +1175,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           `Account ${proofAccount} exists with owner ${acc.owner} and length ${acc.data.length} (expected ${programs.upload}, ${proof.length} bytes).`,
         );
       }
-      const { chunks: missingChunks } = findDifferingChunks(proof, acc.data);
+      const { chunks: missingChunks } = findDifferingChunks(proof, acc.data, writeChunkBytes);
       const missingSet = new Set(missingChunks);
       const confirmedChunks: number[] = [];
       for (let i = 0; i < totalChunks; i++) {
@@ -1384,6 +1422,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
 
       // 2. Prove (or reuse provided proof when resuming).
       let proof: Uint8Array;
+      let attempts = 0;
       let proveMs = 0;
       let localVerified = false;
       if (options.proof) {
@@ -1411,9 +1450,11 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
         }
         const stats = await client.proveWithStats(desc, options.inputs, options.publicInputs, {
           seed: options.seed,
+          seedSource: options.seedSource,
           onProgress: options.onProgress,
         });
         proof = stats.proof;
+        attempts = stats.attempts;
         proveMs = stats.proveMs;
         localVerified = true;
       }
@@ -1425,9 +1466,6 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       const publicHashHex = toHex(publicHash);
       const proofSeed = options.resume?.seed ?? seedInfo.seed;
       const proofSha256Hex = toHex(seedInfo.digest);
-      const writeChunkBytes =
-        !isSessionMode && feeSponsor && feeSponsor.address !== userAddress ? 864 : CHUNK_BYTES;
-      const totalChunks = Math.ceil(proof.length / writeChunkBytes);
 
       // 2b. Set up ephemeral session key (in session mode) or use user wallet directly (wallet-batch mode).
       const sessionStore: SessionStore = options.sessionStore ?? defaultSessionStore;
@@ -1492,9 +1530,19 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
 
       const payer = sessionKey ? sessionKey.address : userAddress;
       const execSigner: AspisSigner = sessionKey ? sessionKey.signer : options.signer;
+      const txFeePayer: Address = !sessionKey && feeSponsor ? feeSponsor.address : payer;
 
       try {
         const proofAccount = await deriveCreateWithSeedAddress(payer, proofSeed, programs.upload);
+        const writeChunkBytes = computeWriteChunkBytes({
+          feePayer: txFeePayer,
+          payer,
+          targetAccount: proofAccount,
+          uploadProgram: programs.upload,
+          seed: proofSeed,
+          priorityFeeMicroLamports: priorityFee,
+        });
+        const totalChunks = Math.ceil(proof.length / writeChunkBytes);
 
         // 3. Re-derive current on-chain upload state (supports seamless reload-and-resume).
         options.onProgress?.({ phase: 'preparing', message: 'Checking on-chain staging state...' });
@@ -1547,9 +1595,9 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
         // 4. Determine caller mode, record account (always anchored to userAddress!), and public-input staging.
         const useExampleCaller = callerMode !== 'direct' && !customCaller;
         const funderAddress: Address = feeSponsor ? feeSponsor.address : userAddress;
-        const txFeePayer: Address = !sessionKey && feeSponsor ? feeSponsor.address : payer;
         let recordAccount: Address | undefined;
         let needCreateRecord = false;
+        let needDelegateRecord = false;
         let pubStageSeed: string | undefined;
         let pubStageAccount: Address | undefined;
         let needCreatePub = false;
@@ -1587,6 +1635,12 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
               `Record account ${recordAccount} exists with unexpected owner or length.`,
             );
           }
+          if (sessionKey) {
+            const wantDelegate = addressToBytes(sessionKey.address);
+            if (!existingRec || !bytesEqual(existingRec.data.subarray(73, 105), wantDelegate)) {
+              needDelegateRecord = true;
+            }
+          }
 
           const allowInline =
             typeof callerMode === 'object' && callerMode.mode === 'example'
@@ -1612,6 +1666,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
                   airAccount: airAddress,
                   proofAccount,
                   recordAccount: recordAccount!,
+                  authority: payer,
                   publicSource: probeSource,
                 }),
               ],
@@ -1670,6 +1725,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           );
         }
         let lifetime = await getCachedBlockhash(true, bhCounter);
+        let lifetimeFetchedAt = performance.now();
         await Promise.all([Promise.all(rentQueries), wsConnectPromise]);
         const activeWatcher = watcher?.connected ? watcher : undefined;
 
@@ -1712,7 +1768,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
             });
           }
 
-          if (deficit > 0n || needCreateRecord) {
+          if (deficit > 0n || needCreateRecord || needDelegateRecord) {
             const fundIxs: Instruction[] = [...makeSmallBudget()];
             if (needCreateRecord && recordAccount) {
               fundIxs.push(
@@ -1724,6 +1780,16 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
                   lamports: recordRentLamports,
                   space: RECORD_BYTES,
                   owner: programs.caller,
+                }),
+              );
+            }
+            if (needDelegateRecord && recordAccount) {
+              fundIxs.push(
+                callerDelegateInstruction({
+                  callerProgram: programs.caller,
+                  recordAccount,
+                  owner: userAddress,
+                  delegate: sessionKey.address,
                 }),
               );
             }
@@ -1745,10 +1811,10 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
             let fundSigned: Uint8Array;
             if (feeSponsor) {
               let partial = fundUnsigned;
-              if (needCreateRecord) {
+              if (needCreateRecord || needDelegateRecord) {
                 options.onProgress?.({
                   phase: 'signing',
-                  message: 'Requesting 1 wallet approval to create caller record account...',
+                  message: 'Requesting 1 wallet approval to authorize caller record account...',
                   total: 1,
                 });
                 partial = await options.signer.signTransaction(partial);
@@ -1785,6 +1851,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
             fundMs = performance.now() - tf0;
             sessionFundedLamports = deficit;
             needCreateRecord = false;
+            needDelegateRecord = false;
             // Reuse the fresh blockhash fetched moments ago (valid ~60-90s; saves an RPC RTT).
             lifetime = await getCachedBlockhash(false, bhCounter);
           }
@@ -1932,6 +1999,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
               airAccount: airAddress,
               proofAccount,
               recordAccount: recordAccount!,
+              authority: payer,
               publicSource,
             }),
           ];
@@ -2349,9 +2417,11 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
         let verifySignedTx = signedBatch[verifyBatchIdx]!;
         let closeSignedTx = closeBatchIdx >= 0 ? signedBatch[closeBatchIdx]! : undefined;
 
-        // If retries took a long time and the initial blockhash might have expired, refresh verify+close.
-        if (usedFreshBlockhash && uploadMs > 35_000) {
-          const freshLife = await rpc.getLatestBlockhash();
+        // If upload took a long time and the initial blockhash might have expired, refresh verify+close+sweep.
+        if (uploadMs > 35_000) {
+          const freshLife = await getCachedBlockhash(true, bhCounter);
+          lifetime = freshLife;
+          lifetimeFetchedAt = performance.now();
           const refreshUnsigned = [
             buildUnsignedTransaction({
               feePayer: txFeePayer,
@@ -2491,12 +2561,16 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
         if (sessionKey) {
           const tsw0 = performance.now();
           options.onProgress?.({ phase: 'sweeping', message: 'Sweeping refunded rent and unused fees back to wallet...' });
+          const sweepLifetime =
+            performance.now() - lifetimeFetchedAt > 20_000
+              ? await getCachedBlockhash(true, bhCounter)
+              : lifetime;
           const sweep = await sweepSessionKey({
             sessionKey,
             destination: funderAddress,
             expectedMinBalance: rentRefundedLamports,
             pollIntervalMs,
-            lifetime,
+            lifetime: sweepLifetime,
             watcher: activeWatcher,
           });
           sweepSig = sweep.signature;
@@ -2544,6 +2618,7 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
           publicHash,
           publicHashHex,
           proof,
+          attempts,
           proofAccount,
           proofSha256Hex,
           ...(parsedReturn ? { returnData: parsedReturn } : {}),
@@ -2593,8 +2668,16 @@ export function createAspisStark(config: AspisStarkConfig): AspisStarkClient {
       const pubLen = options.publicInputLength ?? 0;
       const info = await wasm.info(desc, pubLen);
       const proofBytes = proofLengthOverride ?? info.proofBytes;
-      const uploadChunks = Math.ceil(proofBytes / CHUNK_BYTES);
-      const descChunks = Math.ceil(desc.length / CHUNK_BYTES);
+      const estChunkBytes = computeWriteChunkBytes({
+        feePayer: programs.verifier,
+        payer: programs.verifier,
+        targetAccount: programs.caller,
+        uploadProgram: programs.upload,
+        seed: 'p00000000000',
+        priorityFeeMicroLamports: priorityFee,
+      });
+      const uploadChunks = Math.ceil(proofBytes / estChunkBytes);
+      const descChunks = Math.ceil(desc.length / estChunkBytes);
       const registerTxs = 1 + descChunks + 1 + 1; // create desc + writes + REGISTER_AIR + close desc
       const totalForProveAndVerify = 1 + uploadChunks + 1 + 1; // create + writes + verify + close
 

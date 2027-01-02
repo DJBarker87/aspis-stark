@@ -1,0 +1,31 @@
+Proof and Rust test source 5a1934b254125190ee33983af04fa2cca6879403
+Rust crates a820e9524732505d35fc0cbb616f0680101ef48a
+SHA-256
+77bfe9904486edc6bed669683187ef9a3ed0e4f35337de9bcefbad2496cf36d0  SaltAdvance.lean
+ccc5b1aa880e63a05853957d025c129f9d0aff6d47cfa12fb9714cb5ec85c1b9  salt_advance.rs
+1c386467c2b5096496652074dffb083c70db93e5f9b1784d5a6c9cb599bb5e64  Bytecode/vectors/payment.v1
+b87c089acef7d705451c9f1ce277fcbf8742c351832ccaddc7b7d9d436fe2e08  Bytecode/vectors/payment.v2
+
+Sequential scopes on BUILD_HOST
+systemd-run --user --scope -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=0
+GNU time exit, elapsed seconds, maximum RSS KiB, swaps. MemAvailable in KiB before launch.
+
+target              exit  wall_s  peak_KiB  swaps  MemAvailable
+SaltAdvance.lean       0    0.26    488992      0      55885840
+salt_advance           0   15.60    236520      0      56101432
+
+Fresh Lake package starkfs, Lean 4.36.0-rc2, import Init
+timeout 900 lake env lean -j1 -M7000 -DElab.async=false -o SaltAdvance.olean SaltAdvance.lean
+'StarkGen.FiatShamir.SaltAdvance.equal_input' depends on axioms: [propext]
+'StarkGen.FiatShamir.SaltAdvance.exclusive_iff' depends on axioms: [propext, Quot.sound]
+'StarkGen.FiatShamir.SaltAdvance.no_payment_rule' depends on axioms: [propext, Quot.sound]
+
+Rust export with original package manifests and workspace lockfile as input.
+Workspace members aspis-stark, aspis-stark-air, aspis-stark-prover, aspis-stark-explain.
+Resolver 2, release opt-level 3, overflow checks enabled, solmath-fields 0.1.0.
+Copy salt_advance.rs to crates/aspis-stark-prover/tests/ and both payment vectors
+to crates/aspis-stark-prover/ in the export.
+timeout 900 cargo +1.94.1 test --offline --release -j1 --manifest-path aspis-stark-workspace/Cargo.toml -p aspis-stark-prover --test salt_advance -- --test-threads=1 --nocapture
+payment_v1  9260 bytes, registered, variant 2, OOD advance = salt input (36 bytes)
+payment_v2  8967 bytes, registered, variant 2, OOD advance = salt input (36 bytes)
+2 passed, 0 failed. Cargo compilation 15.59 s. Rust tests 0.00 s.

@@ -36,3 +36,7 @@ required-features = ["builder"]
 [[test]]
 name = "register"
 required-features = ["builder"]
+
+[[example]]
+name = "lean_agreement"
+required-features = ["std"]

@@ -44,7 +44,7 @@ theorem registered_error (d : Description) (hreg : Registered d) (scope : Scope 
     exact ⟨summand pub bit ξ t z θ y μ η zk,
       terminal_value pub bit ξ t z θ y μ η D zk hreg.2.1,
       boolean_total pub bit ξ t z θ y μ η D zk hreg.1 hreg.2.1 scope.1 scope.2.1,
-      summand_degree pub bit ξ t z θ y μ η zk hreg.1 scope.2.2.2 mask⟩
+      summand_degree pub bit ξ t z θ y μ η zk hreg.1 scope.2.2.2.1 mask⟩
   refine (guarantee_scoped c D A m p scan (Equiv.refl _) (relOf d pub bit ξ D zk)
     P wf (bits := bits) (layout := L) C (rowLayout d hreg.1 scope.1 pub bit ξ D zk)
     (fun r => ?_) (prox_circle K wf) (prox_first K wf) (prox_second K wf) len

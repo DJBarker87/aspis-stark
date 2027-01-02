@@ -4,7 +4,18 @@ use crate::*;
 
 /// Fibonacci: `a' = b`, `b' = a + b`, initial values and final value public.
 pub fn fibonacci(r: usize) -> (Circuit, Inputs) {
-    let mut c = Circuit::new(rows(r));
+    fibonacci_rows(rows(r))
+}
+
+/// Mask exactly r logical rows, preserving the public endpoints.
+pub fn masked_fibonacci(r: usize) -> (Circuit, Inputs) {
+    let (mut c, input) = fibonacci_rows(active_rows(r));
+    c.masked(true);
+    (c, input)
+}
+
+fn fibonacci_rows(size: Rows) -> (Circuit, Inputs) {
+    let mut c = Circuit::new(size);
     let (a, b) = (c.column("a"), c.column("b"));
     let [p0, p1, out] = c.public_inputs();
     c.on_first_row(a.eq(p0));
@@ -102,7 +113,19 @@ pub fn cubic(r: usize) -> (Circuit, Inputs) {
 /// Poseidon2-24 hash chain: block `k + 1` hashes the output of block `k`;
 /// the first input and the last output are public.
 pub fn poseidon_chain(r: usize) -> (Circuit, Inputs) {
-    let mut c = Circuit::new(rows(r));
+    poseidon_chain_rows(rows(r))
+}
+
+/// Mask exactly r logical rows, preserving the public endpoints.
+pub fn masked_poseidon_chain(r: usize) -> (Circuit, Inputs) {
+    assert!(r > 0 && r % 16 == 0);
+    let (mut c, input) = poseidon_chain_rows(active_rows(r));
+    c.masked(true);
+    (c, input)
+}
+
+fn poseidon_chain_rows(size: Rows) -> (Circuit, Inputs) {
+    let mut c = Circuit::new(size);
     let h = c.poseidon2_columns("hash");
     c.poseidon2(h, None, vec![]);
     let init: [PublicInput; 24] = std::array::from_fn(|i| c.public_input(&format!("in{i}")));

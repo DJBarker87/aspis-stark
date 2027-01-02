@@ -1,0 +1,43 @@
+Source 80f2d42c85fc3774fc0bac04f93a5d36e6ff3a91
+Rust sources 45c08fddea250d84bf3872b47f6a1e4ced7e9159
+Domain.lean SHA-256 feefbe5ad9675eea0deb9bb046f5fd96bede03b06d03006addbcbab712885308
+registration.rs SHA-256 5e34cb402a2dfacaedd9d7f8ea40bf9043838d48f2bf95fa52dded4b99db796b
+
+Each command ran separately under systemd-run --user --scope -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=0
+GNU time columns are exit, wall seconds, peak RSS KiB and swaps. MemAvailable is in KiB before launch.
+
+target                  exit   wall_s   peak_KiB   swaps   MemAvailable
+Domain.lean                0     0.39     475396       0       55474864
+registration-build       101     0.02      20064       0       54906052
+registration-build         0     7.78     203660       0       54757844
+registration-run           0     0.00       2288       0       54350116
+masked                     0     0.00       2112       0       53902424
+
+Lean 4.36.0-rc2, fresh Lake package starkfs, import Init
+timeout 900 lake env lean -j1 -M7000 -DElab.async=false -o Domain.olean Domain.lean
+'StarkGen.FiatShamir.coincident_inputs' depends on axioms: [propext]
+'StarkGen.FiatShamir.no_exclusive_parse' depends on axioms: [propext]
+'StarkGen.FiatShamir.length25' depends on axioms: [propext]
+'StarkGen.FiatShamir.advance3' depends on axioms: [propext]
+
+Rust workspace with aspis-stark and aspis-stark-air only, original manifests,
+resolver 2, release opt-level 3 and overflow checks enabled, solmath-fields 0.1.0.
+The first export omitted the lean_agreement example declared in Cargo.toml.
+The second included that example and the four declared tests from the same revision.
+Copy registration.rs into crates/aspis-stark-air/examples in the export.
+timeout 900 cargo +1.94.1 build --offline --release -j1 --manifest-path aspis-stark-workspace/Cargo.toml -p aspis-stark-air --features builder --example registration
+timeout 900 aspis-stark-workspace/target/release/examples/registration crates/aspis-stark/tests/vectors/fib_n10_b13_q21/air.bin crates/aspis-stark-prover/tests/vectors/chain-n10-b14/air.bin payment.v2
+327 -> 336 bytes, variant 1, registered, parent input matches (66 bytes)
+2275 -> 2284 bytes, variant 1, registered, parent input matches (66 bytes)
+8967 -> 8967 bytes, variant 2, registered, parent input matches (66 bytes)
+
+payment.v2 is Bytecode/vectors/payment.v2. For masked.air decode hex column 4
+of Bytecode/vectors/active.tsv at index 48 (implicit PREFIX).
+timeout 900 aspis-stark-workspace/target/release/examples/registration masked.air
+327 -> 336 bytes, variant 1, registered, parent input matches (66 bytes)
+
+SHA-256 of original inputs in argument order
+8cf3434275bf97e609d46f6d3320ff79ea1a0543e0e9cb14c1e4aa9ddf659f06  fib_n10_b13_q21
+8dd2760380b1e20cf2842f41b5e53691d89f14137d4fb483ba9042c72664a0f7  chain-n10-b14
+b87c089acef7d705451c9f1ce277fcbf8742c351832ccaddc7b7d9d436fe2e08  payment.v2
+7877e48b59243af0e4b6e0c8c74c2ebbef68ddb838a55d35fe38536dfcc5571e  masked.air

@@ -1,7 +1,7 @@
 //! Ready-made committed range-check template example.
 
 use aspis_stark_gadgets::templates::{
-    range_check, RangeCheckConfig, RangeCheckPublic, RangeCheckWitness,
+    encode_bytes32, range_check, RangeCheckConfig, RangeCheckPublic, RangeCheckWitness,
 };
 
 fn main() {
@@ -14,6 +14,7 @@ fn main() {
         commitment: tpl.commit(value, &blinding),
         min: 100_000,
         max: 500_000,
+        bound: encode_bytes32(&[0x42u8; 32]).to_vec(),
     };
     let witness = RangeCheckWitness { value, blinding };
 

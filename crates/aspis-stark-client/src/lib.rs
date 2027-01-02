@@ -268,6 +268,7 @@ fn tx_failure(what: &str, sim_err: rpc::TxError, logs: Vec<String>, refusal: fn(
                 aspis_stark_cpi::Error::Malformed,
                 aspis_stark_cpi::Error::WrongAir,
                 aspis_stark_cpi::Error::WrongPublicInput,
+                aspis_stark_cpi::Error::PublicInputTooLarge,
             ]
             .into_iter()
             .find(|e| e.code() == c);
@@ -521,14 +522,14 @@ impl<'a, R: Rpc + ?Sized> Client<'a, R> {
         let mut setup: Vec<Sent> = created.into_iter().collect();
         let payer = self.payer_address();
         let cfg = TxConfig { compute_unit_limit: verify_compute_limit(ceiling), heap_bytes: Some(HEAP_BYTES), loaded_accounts_data_size_limit: LOADED_DATA_LIMIT };
-        let inline = ix::caller_check(&self.programs, air_id, &air, &proof.address, &record, PublicSource::Inline(public_inputs));
+        let inline = ix::caller_check(&self.programs, air_id, &air, &proof.address, &record, &payer, PublicSource::Inline(public_inputs));
         let mut staged_public = None;
         let check = if tx::transaction_size(&payer, std::slice::from_ref(&inline), &cfg, 1)? <= PACKET_BYTES {
             inline
         } else {
             let st = self.stage('u', public_inputs)?;
             setup.extend(st.transactions.iter().cloned());
-            let c = ix::caller_check(&self.programs, air_id, &air, &proof.address, &record, PublicSource::Account(st.address));
+            let c = ix::caller_check(&self.programs, air_id, &air, &proof.address, &record, &payer, PublicSource::Account(st.address));
             staged_public = Some(st);
             c
         };

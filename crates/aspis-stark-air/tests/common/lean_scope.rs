@@ -125,7 +125,7 @@ enum Tag {
     /// `SELSUM` of a set; the flag records whether, when it ran, its two
     /// blocks carried the `SELPROD` tags of the set's split (corrected s10).
     SelSum(u8, bool),
-    Col(u16),
+    Col(u16, bool),
     Mu,
     Logup(usize),
     Dirty,
@@ -134,15 +134,15 @@ enum Tag {
 fn is_clean(d: &Desc, t: Tag) -> bool {
     match t {
         Tag::Clean | Tag::SelProd(..) | Tag::SelSum(..) => true,
-        Tag::Col(c) => (c as u32) < d.n_base as u32,
+        Tag::Col(c, _) => (c as u32) < d.n_base as u32,
         _ => false,
     }
 }
 
 struct Walk {
     tag: Vec<Tag>,
-    /// (hi, lo, act, h1, h2, table)
-    logup: Option<(usize, usize, usize, usize, usize, u8)>,
+    /// (hi, lo, act, h1, h2, h1_col, h2_col, table)
+    logup: Option<(usize, usize, usize, usize, usize, Option<u16>, Option<u16>, u8)>,
     lanes: Vec<Tag>,
     ok: bool,
 }
@@ -157,12 +157,19 @@ fn scope_walk(d: &Desc) -> Walk {
     let mut w = Walk { tag: vec![Tag::Dirty; 65536], logup: None, lanes: vec![], ok: true };
     w.tag[0] = Tag::Clean;
     w.tag[1] = Tag::Clean;
+    let is_identity = |open: u8| {
+        d.openings
+            .get(open as usize)
+            .map(|op| op.kind == aspis_stark_air::format::OPEN_IDENTITY)
+            .unwrap_or(false)
+    };
     for ins in &d.program {
         match ins {
-            Instr::LdCol { d: t, col, .. } => w.tag[*t as usize] = Tag::Col(*col),
-            Instr::LdCols { d: t, col, m, .. } => {
+            Instr::LdCol { d: t, col, open } => w.tag[*t as usize] = Tag::Col(*col, is_identity(*open)),
+            Instr::LdCols { d: t, col, m, open } => {
+                let id = is_identity(*open);
                 for i in 0..*m {
-                    w.tag[(*t + i) as usize] = Tag::Col(col + i);
+                    w.tag[(*t + i) as usize] = Tag::Col(col + i, id);
                 }
             }
             Instr::LdCh { d: t, i } => w.tag[*t as usize] = if *i as u32 == n + 5 { Tag::Mu } else { Tag::Dirty },
@@ -201,7 +208,12 @@ fn scope_walk(d: &Desc) -> Walk {
                     w.tag[*t as usize + j] = Tag::Logup(j);
                 }
                 let h = |j: usize| lch.get(j).map(|q| q.2 as usize).unwrap_or(0);
-                w.logup = Some((*hi as usize, *lo as usize, *act as usize, h(0), h(1), *tbl));
+                let hcol = |r: usize| match w.tag[r] {
+                    Tag::Col(c, true) if c >= d.n_base && c < d.n_base + d.n_c2 => Some(c),
+                    _ => None,
+                };
+                let (h1, h2) = (h(0), h(1));
+                w.logup = Some((*hi as usize, *lo as usize, *act as usize, h1, h2, hcol(h1), hcol(h2), *tbl));
             }
             Instr::Emit { a } => w.lanes.push(w.tag[*a as usize]),
             Instr::EmitSum { .. } => {}
@@ -235,8 +247,9 @@ pub fn s9(d: &Desc) -> bool {
     if d.tables.is_empty() {
         return no_sum(code);
     }
-    let Some((_, _, act, h1, h2, _)) = scope_walk(d).logup else { return false };
-    if k < 7 {
+    let Some((_, _, act, h1, h2, h1_col, h2_col, _)) = scope_walk(d).logup else { return false };
+    let distinct_helpers = matches!((h1_col, h2_col), (Some(c1), Some(c2)) if c1 != c2);
+    if !distinct_helpers || k < 7 {
         return false;
     }
     let n = d.log_rows as u16;
@@ -583,6 +596,51 @@ pub fn mutate(r: &mut MRng, d: &mut Desc) {
     }
 }
 
+/// Lean `s12`: transcript domain separation (`StarkGen/Bytecode/Checks.lean`).
+pub fn s12(d: &Desc) -> bool {
+    let seed = &d.protocol.seed_domain;
+    let open = &d.protocol.opening_domain;
+    if seed.is_empty() || seed.len() > 160 || open.len() < 5 || open.len() > 255 {
+        return false;
+    }
+    let pub_bytes: usize = d.pub_types.iter().map(|&t| if t == 2 { 20 } else { 4 }).sum();
+    let b_sz = seed.len() + 69 + pub_bytes;
+    let u_sz = seed.len() + 37 + pub_bytes;
+    let o_sz = open.len() + 33;
+    let c = (d.n_base + d.n_c2 + d.n_c1) as usize;
+    let frames = [
+        39,
+        71,
+        59,
+        39 + 20 * d.protocol.sumcheck_degree as usize,
+        39 + 20 * (d.openings.len() + 1) * c,
+        38 + 20 * d.protocol.ood_points as usize * c,
+        78,
+        278,
+        310,
+        38 + 40 * (1usize << (d.log_rows - 4)),
+        38,
+        118,
+    ];
+    let reserved = [
+        (66, [0x52u8, 2]),
+        (34 + 16 * d.n_base as usize + 80 * d.n_c1 as usize, [0x10, 0x71]),
+        (34 + 80 * d.n_c2 as usize, [0x10, 0xf1]),
+        (194, [0x10, 0x72]),
+    ];
+    let tb = [seed[0], if seed.len() >= 2 { seed[1] } else { 1 }];
+    let tu = [seed[0], if seed.len() >= 2 { seed[1] } else { 0 }];
+    let to = [open[0], open[1]];
+    let sep = |n: usize, t: [u8; 2]| {
+        n > 37 && !frames.contains(&n) && reserved.iter().all(|&(rn, rt)| n != rn || t != rt)
+    };
+    (b_sz != o_sz || tb != to)
+        && (u_sz != o_sz || tu != to)
+        && sep(b_sz, tb)
+        && sep(u_sz, tu)
+        && sep(o_sz, to)
+}
+
 #[derive(Default, Debug)]
 pub struct Stats {
     pub tried: usize,
@@ -590,10 +648,11 @@ pub struct Stats {
     pub domain: usize,
     pub accepted: usize,
     pub rej: [usize; 4],
+    pub rej_s12: usize,
 }
 
 /// For each mutant in the domain of the old registration checks, `register`
-/// accepts exactly when the transcribed `s8 && s9 && s10 && s11` hold, and
+/// accepts exactly when the transcribed `s8 && s9 && s10 && s11 && s12` hold, and
 /// each rejection error names a predicate that fails.
 pub fn differential(bases: &[Desc], iters: usize, seed: u64) -> Stats {
     use aspis_stark_air::{config_ok128, register, register::scope, validate, view, Error};
@@ -616,7 +675,7 @@ pub fn differential(bases: &[Desc], iters: usize, seed: u64) -> Stats {
             bytes = encode(&d);
         }
         match validate(&bytes) {
-            Ok(_) | Err(Error::DegreeSaturated) => {}
+            Ok(_) | Err(Error::DegreeSaturated) | Err(Error::ScopeDomains) => {}
             _ => continue,
         }
         let air = view(&bytes).unwrap();
@@ -625,17 +684,17 @@ pub fn differential(bases: &[Desc], iters: usize, seed: u64) -> Stats {
         }
         st.domain += 1;
         let dd = decode(&bytes).unwrap();
-        let (a8, a9, a10, a11) = (s8(&dd), s9(&dd), s10(&dd), s11(&dd));
-        let lean = a8 && a9 && a10 && a11;
+        let (a8, a9, a10, a11, a12) = (s8(&dd), s9(&dd), s10(&dd), s11(&dd), s12(&dd));
+        let lean = a8 && a9 && a10 && a11 && a12;
         let rust = register(&bytes);
-        assert_eq!(rust.is_ok(), lean, "mutant {it}: register {rust:?}, s8 {a8} s9 {a9} s10 {a10} s11 {a11}\n{:?}", dd.program);
+        assert_eq!(rust.is_ok(), lean, "mutant {it}: register {rust:?}, s8 {a8} s9 {a9} s10 {a10} s11 {a11} s12 {a12}\n{:?}", dd.program);
         match rust {
             Ok(_) => st.accepted += 1,
             Err(Error::ScopeLanes) => {
                 assert!(!a8, "mutant {it}");
                 st.rej[0] += 1
             }
-            Err(Error::ScopeSums) => {
+            Err(Error::ScopeSums) | Err(Error::ScopeHelperAlias) => {
                 assert!(!a9, "mutant {it}");
                 st.rej[1] += 1
             }
@@ -646,6 +705,10 @@ pub fn differential(bases: &[Desc], iters: usize, seed: u64) -> Stats {
             Err(Error::DegreeSaturated) => {
                 assert!(!a11, "mutant {it}");
                 st.rej[3] += 1
+            }
+            Err(Error::ScopeDomains) => {
+                assert!(!a12, "mutant {it}");
+                st.rej_s12 += 1
             }
             Err(e) => panic!("mutant {it}: unexpected {e:?}"),
         }

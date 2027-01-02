@@ -45,6 +45,7 @@ function resolveAllowlistConfig(config?: AllowlistTemplateConfig) {
   return {
     depth: config?.depth ?? 20,
     secretLen: config?.secretLen ?? 10,
+    boundLen: config?.boundLen ?? 9,
     leafDomain: config?.leafDomain ?? DOMAIN_LEAF,
     nodeDomain: config?.nodeDomain ?? DOMAIN_NODE,
     masked: config?.masked ?? true,
@@ -67,6 +68,7 @@ function resolveClaimConfig(config?: ClaimTemplateConfig) {
 function resolvePreimageConfig(config?: PreimageTemplateConfig) {
   return {
     len: config?.len ?? 10,
+    boundLen: config?.boundLen ?? 9,
     domain: config?.domain ?? DOMAIN_PREIMAGE,
     masked: config?.masked ?? true,
   };
@@ -76,9 +78,25 @@ function resolveRangeCheckConfig(config?: RangeCheckTemplateConfig) {
   return {
     bits: config?.bits ?? 30,
     blindingLen: config?.blindingLen ?? 10,
+    boundLen: config?.boundLen ?? 9,
     domain: config?.domain ?? DOMAIN_COMMITMENT,
     masked: config?.masked ?? true,
   };
+}
+
+async function resolveBound(
+  wasm: WasmBridge,
+  boundLen: number,
+  bound?: readonly number[],
+  boundBytes?: Uint8Array,
+): Promise<readonly number[]> {
+  if (bound) {
+    return bound;
+  }
+  if (boundBytes) {
+    return Array.from(await wasm.encodeBytes32(boundBytes));
+  }
+  return new Array<number>(boundLen).fill(0);
 }
 
 export function createTemplatesApi(wasm: WasmBridge): TemplatesApi {
@@ -112,12 +130,12 @@ export function createTemplatesApi(wasm: WasmBridge): TemplatesApi {
     allowlist: {
       compile(config?: AllowlistTemplateConfig): Promise<CompiledTemplate> {
         const c = resolveAllowlistConfig(config);
-        return wasm.templateAllowlistCompile(c.depth, c.secretLen, c.leafDomain, c.nodeDomain, c.masked);
+        return wasm.templateAllowlistCompile(c.depth, c.secretLen, c.boundLen, c.leafDomain, c.nodeDomain, c.masked);
       },
       async witness(
         config: AllowlistTemplateConfig | undefined,
         input: AllowlistWitnessInput,
-      ): Promise<TemplateWitnessResult & { root: number[] }> {
+      ): Promise<TemplateWitnessResult & { root: number[]; bound: number[] }> {
         const c = resolveAllowlistConfig(config);
         let root: readonly number[];
         let siblings: ReadonlyArray<readonly number[]>;
@@ -132,18 +150,21 @@ export function createTemplatesApi(wasm: WasmBridge): TemplatesApi {
           root = input.root;
           siblings = input.siblings;
         }
+        const bound = await resolveBound(wasm, c.boundLen, input.bound, input.boundBytes);
         const res = await wasm.templateAllowlistWitness(
           c.depth,
           c.secretLen,
+          c.boundLen,
           c.leafDomain,
           c.nodeDomain,
           c.masked,
           toUint32Array(root),
+          toUint32Array(bound),
           toUint32Array(input.secret),
           BigInt(input.index),
           flattenDigests(siblings),
         );
-        return { ...res, root: Array.from(root) };
+        return { ...res, root: Array.from(root), bound: Array.from(bound) };
       },
     },
 
@@ -212,50 +233,56 @@ export function createTemplatesApi(wasm: WasmBridge): TemplatesApi {
     preimage: {
       compile(config?: PreimageTemplateConfig): Promise<CompiledTemplate> {
         const c = resolvePreimageConfig(config);
-        return wasm.templatePreimageCompile(c.len, c.domain, c.masked);
+        return wasm.templatePreimageCompile(c.len, c.boundLen, c.domain, c.masked);
       },
       async witness(
         config: PreimageTemplateConfig | undefined,
         input: PreimageWitnessInput,
-      ): Promise<TemplateWitnessResult & { digest: number[] }> {
+      ): Promise<TemplateWitnessResult & { digest: number[]; bound: number[] }> {
         const c = resolvePreimageConfig(config);
         const digest = input.digest ?? (await wasm.merkleLeaf(c.domain, toUint32Array(input.preimage)));
+        const bound = await resolveBound(wasm, c.boundLen, input.bound, input.boundBytes);
         const res = await wasm.templatePreimageWitness(
           c.len,
+          c.boundLen,
           c.domain,
           c.masked,
           toUint32Array(digest),
+          toUint32Array(bound),
           toUint32Array(input.preimage),
         );
-        return { ...res, digest: Array.from(digest) };
+        return { ...res, digest: Array.from(digest), bound: Array.from(bound) };
       },
     },
 
     rangeCheck: {
       compile(config?: RangeCheckTemplateConfig): Promise<CompiledTemplate> {
         const c = resolveRangeCheckConfig(config);
-        return wasm.templateRangeCheckCompile(c.bits, c.blindingLen, c.domain, c.masked);
+        return wasm.templateRangeCheckCompile(c.bits, c.blindingLen, c.boundLen, c.domain, c.masked);
       },
       async witness(
         config: RangeCheckTemplateConfig | undefined,
         input: RangeCheckWitnessInput,
-      ): Promise<TemplateWitnessResult & { commitment: number[] }> {
+      ): Promise<TemplateWitnessResult & { commitment: number[]; bound: number[] }> {
         const c = resolveRangeCheckConfig(config);
         const commitment =
           input.commitment ??
           (await wasm.deriveCommitment(c.domain, input.value, toUint32Array(input.blinding)));
+        const bound = await resolveBound(wasm, c.boundLen, input.bound, input.boundBytes);
         const res = await wasm.templateRangeCheckWitness(
           c.bits,
           c.blindingLen,
+          c.boundLen,
           c.domain,
           c.masked,
           toUint32Array(commitment),
           input.min,
           input.max,
+          toUint32Array(bound),
           input.value,
           toUint32Array(input.blinding),
         );
-        return { ...res, commitment: Array.from(commitment) };
+        return { ...res, commitment: Array.from(commitment), bound: Array.from(bound) };
       },
     },
   };

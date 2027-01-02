@@ -1,0 +1,6 @@
+StarkGen/FiatShamir/Discharge/WireTape.lean	'StarkGen.FiatShamir.Discharge.Rust.wireCoins' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/WireTape.lean	'StarkGen.FiatShamir.Discharge.Rust.wirePayload' does not depend on any axioms
+StarkGen/FiatShamir/Discharge/WireTape.lean	'StarkGen.FiatShamir.Discharge.Rust.wire_order' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/WireDecision.lean	'StarkGen.FiatShamir.Discharge.Rust.wire_decision' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/Played.lean	'StarkGen.FiatShamir.Discharge.Rust.Played' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/AcceptsIOP.lean	'StarkGen.FiatShamir.Discharge.Rust.accepts_iop' depends on axioms: [propext, Classical.choice, Quot.sound]

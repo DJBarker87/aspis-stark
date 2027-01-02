@@ -1,0 +1,8 @@
+StarkGen/FiatShamir/Discharge/Charges.lean	0	1.70	3080428	0	26ed4a940a84cae359e8dae464ac19f5912f1bcbc85d9e5311f48afb9c150e5b
+StarkGen/FiatShamir/Discharge/Margin.lean	0	2.01	3663512	0	811ae8971ec0bc9f474e862786d6ee9c84d0b04a71e69a872668511ba92021d1
+StarkGen/FiatShamir/Discharge/SlotCounts.lean	0	2.46	3649216	0	ccce70301020f7afab0f62c2054d9447e853e9c0333193f1196257c2085d564d
+StarkGen/FiatShamir/Discharge/FibonacciPrice.lean	0	1.53	3656848	0	ee2e4bcef7d4b16292f9b0ffe5f7ad44ea8a64289ea3bcadfc2752148b46e2fe
+StarkGen/FiatShamir/Discharge/Instances.lean	0	2.07	3699076	0	5e37f6367c6e6bdbfc66d791e675f0e8b088e2bf84b17617b782c5bbbbb3c6fa
+StarkGen/FiatShamir/Discharge/Closed.lean	0	1.65	3688856	0	0420769d0b708990d9fb276b1d01d954c99942777a936c8b264ef4eb4ac3deb8
+StarkGen/FiatShamir/Discharge/ByteBound.lean	0	1.80	3736100	0	ccdc41ae18944770b489d61b630652767589d2a99a5c4bedb44e3c58475f2fa3
+StarkGen/FiatShamir/Discharge/Modes.lean	0	1.49	3728176	0	767537f56fd97df6ac714c80cb88660f43437da45654d4793019f9ae0a84db33

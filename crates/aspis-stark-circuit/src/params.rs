@@ -12,7 +12,16 @@ use aspis_stark_air::ok128;
 pub(crate) fn secure(shape: &Shape, b: u8, q: u8, ood: u8) -> bool {
     let d = with_protocol(&shape.desc, b, q, ood);
     match ok128::derive(&model(&d, b, q, ood, shape.desc.protocol.sumcheck_degree)) {
-        Some(c) => ok128::ok(&c),
+        Some(c) => ok128::fits128_ok(
+            &c,
+            d.protocol.ood_max_attempts as u32,
+            d.protocol.query_blocks as u32,
+            [
+                d.protocol.slot_nodes[0] as u32,
+                d.protocol.slot_nodes[1] as u32,
+                d.protocol.slot_nodes[2] as u32,
+            ],
+        ),
         None => false,
     }
 }
@@ -38,16 +47,28 @@ pub(crate) fn cost(shape: &Shape, b: u8, q: u8, ood: u8) -> (u64, usize) {
     (ceil, proof)
 }
 
-fn masking_fits(shape: &Shape, q: u8, ood: u8) -> bool {
-    if !shape.desc.masked {
-        return true;
-    }
-    let n = shape.desc.log_rows as u32;
+/// Identity tau spreads every suffix evenly across the four channels.
+pub(crate) fn capacity(shape: &Shape, q: u8, ood: u8) -> Option<u32> {
+    let d = &shape.desc;
+    if !d.masked { return Some(0); }
+    let n = d.log_rows as u32;
     let rows = 1u32 << n;
-    let h = n * (shape.desc.protocol.sumcheck_degree as u32 + 1);
-    let points = shape.desc.openings.len() as u32 + 1 + ood as u32;
+    let h = n * (d.protocol.sumcheck_degree as u32 + 1);
+    let points = d.openings.len() as u32 + 1 + ood as u32;
     let fibres = 4 * q as u32;
-    rows / 2 - 1 >= 5 * points + fibres && rows >= h + points - 1 + fibres
+    if rows < h + points - 1 + fibres { return None; }
+    let Some(w) = shape.alignment else {
+        let bytes = aspis_stark_air::builder::encode(d);
+        let air = aspis_stark_air::view(&bytes).ok()?;
+        return air.padding_fits(d.tau[0], q as u32, 5 * points + fibres)
+            .then_some(air.active_rows() as u32);
+    };
+    let mut a = rows.checked_sub(5 * points + fibres)?;
+    if d.openings.contains(&aspis_stark_air::builder::SUCCESSOR) || a == rows/2 {
+        a = a.checked_sub(1)?;
+    }
+    a -= a % w;
+    (a >= d.active[0].1).then_some(a)
 }
 
 pub(crate) fn choose(shape: &Shape, p: Params) -> Result<Chosen, CompileError> {
@@ -71,6 +92,7 @@ pub(crate) fn choose(shape: &Shape, p: Params) -> Result<Chosen, CompileError> {
         None => (1..=4).collect(),
     };
     let mut best: Option<(u64, usize, Chosen)> = None;
+    let mut best_key = None;
     let mut best_bits = 0u32;
     for &b in &bs {
         for &ood in &oods {
@@ -102,9 +124,7 @@ pub(crate) fn choose(shape: &Shape, p: Params) -> Result<Chosen, CompileError> {
                     lo
                 }
             };
-            if !masking_fits(shape, q, ood) {
-                continue;
-            }
+            let Some(cap) = capacity(shape, q, ood) else { continue; };
             let (c, pb) = cost(shape, b, q, ood);
             let ch = Chosen {
                 log_rows: n,
@@ -114,7 +134,9 @@ pub(crate) fn choose(shape: &Shape, p: Params) -> Result<Chosen, CompileError> {
                 sumcheck_degree: shape.desc.protocol.sumcheck_degree,
                 security_bits: 0,
             };
-            if best.as_ref().map_or(true, |x| (c, pb) < (x.0, x.1)) {
+            let key = (c > crate::ceiling::MAX_VERIFY_CEILING, u32::MAX - cap, c, pb);
+            if best_key.is_none_or(|old| key < old) {
+                best_key = Some(key);
                 best = Some((c, pb, ch));
             }
         }

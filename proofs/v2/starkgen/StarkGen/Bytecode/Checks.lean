@@ -362,9 +362,15 @@ def walkStep (d : Description) (w : Walk) (ins : Instr) : Walk :=
 
 def walk (d : Description) : Walk := d.code.foldl (walkStep d) Walk.init
 
-def gateDegree (d : Description) (j : ℕ) := if d.masked ∧ j = 0 then 1 else 0
+/-- sparse.rs::alignment and validate.rs::validate_impl. Divisibility by
+2^k means all low k bits of the endpoint OR vanish. -/
+def aligned (rs : List (ℕ × ℕ)) (k : ℕ) : Bool :=
+  rs.all fun p => decide (2^k ∣ p.1) && decide (2^k ∣ p.2)
 
-/-- Section 6 includes the gate only in coordinate zero. -/
+def gateDegree (d : Description) (j : ℕ) :=
+  if d.masked then (if aligned (intervals d) (d.shape.n-j) then 0 else 1) else 0
+
+/-- validate.rs::validate_impl uses the maximum over coordinates. -/
 def degreeBound (d : Description) : ℕ :=
   ((List.range d.shape.n).map fun j => max ((walk d).cdeg j + 1) ((walk d).sdeg j) + gateDegree d j).foldl max 0
 
@@ -387,24 +393,64 @@ def pushEntry (e : Entry) (rs : List CopyRun) : List CopyRun :=
 def compileRuns (tb : Table) : List CopyRun :=
   (tb.entries.mergeSort (fun a b => decide (runOrder a ≤ runOrder b))).foldr pushEntry []
 
+/-- format.rs::valid_v2_flags and sparse.rs::layout_length_ok.
+The decoder represents the four-byte suffix by a pair with lower endpoint zero. -/
+def layoutOk (d : Description) : Bool :=
+  if d.interval then d.masked && !d.activeRuns &&
+    d.active.length == 1 && (d.active.head?.map Prod.fst == some 0)
+  else if d.activeRuns then d.masked && 1 ≤ d.active.length && d.active.length ≤ 8 &&
+    !(d.active.length == 1 && containsRow d.active 0)
+  else d.active.isEmpty
+
+/-- sparse.rs::reserve_next. -/
+def reserveNext (d : Description) : Bool :=
+  (!d.activeRuns && decide (intervals d = [(0,2^(d.shape.n-1))])) ||
+    d.shape.openings.contains .successor
+
+/-- sparse.rs::channel counts occurrences of digit u strictly below b. -/
+def channel (b w u : ℕ) := b / (4*w)*w + min (b % (4*w) - u*w) w
+
+def orderedRows (n : ℕ) (rs : List (ℕ × ℕ)) : Bool :=
+  rs.all (fun p => p.1 < p.2 && p.2 < 2^n) &&
+    decide (rs.Pairwise (fun p q => p.2 < q.1))
+
+/-- sparse.rs::padding_fits, including each of the four residue channels. -/
+def paddingFits (d : Description) (required : ℕ) : Bool :=
+  let N := 2^d.shape.n
+  let w := 2^(2 * d.shape.tau.getD 0 0)
+  let e := (reserveNext d).toNat
+  let rs := intervals d
+  N - (rs.map fun p => p.2 + e - p.1).sum ≥ required &&
+    (List.range 4).all fun u =>
+      N/4 - (rs.map fun p => channel (p.2+e) w u - channel p.1 w u).sum ≥ d.protocol.queries
+
+/-- validate.rs::validate_impl rejects XOR masks at or above the largest
+common power of two dividing all endpoints (sparse.rs::alignment). -/
+def alignedOpening (d : Description) : Opening → Bool
+  | .xor m => (List.range (d.shape.n+1)).any fun k =>
+      aligned (intervals d) k && m < 2^k
+  | _ => true
+
+/-- validate.rs::validate_impl checks reserved columns, mask capacity,
+loads, and every expanded table entry via sparse.rs::is_active. -/
 def prefixOk (d : Description) : Bool :=
   let s := d.shape
   let p := d.protocol
-  let half := 2^(s.n-1)
   let points := s.nOpen + 1 + p.oodPoints
   p.zk && s.nC1 == 1 && p.maskCol == s.nCols - 1 && 2 ≤ s.nC2 &&
-  s.tau.head? != some (s.n/2 - 1) &&
-  half - 1 ≥ 5 * points + 4 * p.queries &&
+  orderedRows s.n (intervals d) &&
+  paddingFits d (5 * points + 4 * p.queries) &&
   2^s.n ≥ s.n * (p.sumcheckDegree+1) + points - 1 + 4 * p.queries &&
-  s.openings.all (openingOk (s.n-1)) &&
+  s.openings.all (alignedOpening d) &&
   d.code.all (fun
     | .ldcol _ col _ => col + 1 ≤ s.nCols - 3
     | .ldcols _ col m _ => col + m ≤ s.nCols - 3
     | _ => true) &&
-  d.tables.all (fun tb => tb.entries.all (fun e => e.block * 2^tb.nl + e.lo < half))
+  d.tables.all (fun tb => tb.entries.all (fun e =>
+    containsRow (intervals d) (e.block * 2^tb.nl + e.lo)))
 
 def formatOk (d : Description) : Bool :=
-  d.version == (if d.masked || d.lanesOk || d.runs then 2 else 1) &&
+  layoutOk d && d.version == (if d.masked || d.lanesOk || d.runs then 2 else 1) &&
   d.lanesOk == d.code.any (fun | .lanes .. => true | _ => false) &&
   1 ≤ d.seedLen && d.seedLen ≤ 160 &&
   1 ≤ d.slotNodes.1 && d.slotNodes.1 == d.slotNodes.2.1 && 1 ≤ d.slotNodes.2.2 &&
@@ -580,6 +626,7 @@ structure LogupRec where
   tbl : ℕ
   z : ℕ
   col : ℕ → ℕ
+  separate : Bool
 
 structure ScopeWalk' where
   tag : ℕ → Tag
@@ -641,6 +688,16 @@ def logupGood (d : Description) (t : ℕ → Tag) (tb z hi lo act : ℕ) (reps :
 
 def colOf (t : ℕ → Tag) (r : ℕ) : ℕ := match t r with | .col c _ => c | _ => 0
 
+/-- S9 compares the two source indices before overwriting the destinations.
+register.rs::scope already checks identity and the C2 range individually. -/
+def helperPair (d : Description) (t : ℕ → Tag) (reps : List Rep) : Bool :=
+  match t (reps.getD 0 default).h, t (reps.getD 1 default).h with
+  | .col x o, .col y p =>
+    isIdentity d o && isIdentity d p &&
+    d.shape.nBase ≤ x && x < d.shape.nBase + d.shape.nC2 &&
+    d.shape.nBase ≤ y && y < d.shape.nBase + d.shape.nC2 && x != y
+  | _, _ => false
+
 /-- One step of the S8/S10 walk. Arithmetic on clean registers is clean; any
 other combination is dirty. -/
 def scope'Step (d : Description) (s : ScopeWalk') : Instr → ScopeWalk'
@@ -657,7 +714,7 @@ def scope'Step (d : Description) (s : ScopeWalk') : Instr → ScopeWalk'
     let good := logupGood d s.tag tb z hi lo act reps
     { tag := setTagB t reps.length (fun j => if good then .logup j else .dirty) s.tag,
       logup := some ⟨hi, lo, act, (reps.getD 0 default).h, (reps.getD 1 default).h, tb, z,
-        fun i => colOf s.tag (z + i)⟩,
+        (fun i => colOf s.tag (z + i)), helperPair d s.tag reps⟩,
       lanes := s.lanes,
       ok := s.ok && selectorsOk d s.tag tb z hi lo act }
   | .emit a => { s with lanes := s.lanes ++ [s.tag a] }
@@ -683,14 +740,14 @@ MUL s c hc; EMITSUM s` for the `LOGUP` operands `act`, `h₁`, `h₂`, no other
 instruction is an `EMITSUM`, the seven registers do not overwrite a value
 the tail still reads, and no instruction after the `LOGUP` writes `act`,
 `h₁` or `h₂`. -/
-def s9 (d : Description) : Bool :=
+def tailOk (d : Description) : Bool :=
   let code := d.code
   let k := code.length
   let noSum := fun (l : List Instr) => l.all fun i => match i with | .emitsum _ => false | _ => true
   if d.tables.length = 0 then noSum code
   else
     match (scope'Walk d).logup, code.drop (k - 7) with
-    | some ⟨_, _, act, h₁, h₂, _, _, _⟩,
+    | some ⟨_, _, act, h₁, h₂, _, _, _, _⟩,
       [.ldch m i, .sqr m2 m', .sub na one act', .fma c m2' na' m'', .fma hc m2'' h₂' h₁',
         .mul s c' hc', .emitsum s'] =>
       let pre := code.take (k - 7)
@@ -703,6 +760,9 @@ def s9 (d : Description) : Bool :=
       afterLogup.all (fun i => disjointL (writes i) [act, h₁, h₂])
     | _, _ => false
 
+def s9 (d : Description) : Bool :=
+  tailOk d && ((scope'Walk d).logup.all LogupRec.separate)
+
 /-- S10, the selector, activity and clean-window tests of `scope_lanes`.
 The single-table, identity-opening and challenge checks belong to `scopeOk`. -/
 def s10 (d : Description) : Bool := (scope'Walk d).ok
@@ -711,6 +771,41 @@ def s10 (d : Description) : Bool := (scope'Walk d).ok
 def s11 (d : Description) : Bool :=
   (List.range d.shape.n).all fun j => (walk d).cdeg j < 255 && (walk d).sdeg j < 255
 
-def Scope (d : Description) : Prop := s8 d = true ∧ s9 d = true ∧ s10 d = true ∧ s11 d = true
+/-- Lengths of verifier absorptions after S1 and S3. The claims row
+includes one mask opening. Semantic and opening frames differ in parity. -/
+def frameLengths (d : Description) : List ℕ :=
+  let c := d.shape.nCols
+  [39,71,59,39 + 20*d.protocol.sumcheckDegree,39 + 20*(d.shape.nOpen+1)*c,
+   38 + 20*d.protocol.oodPoints*c,78,278,310,38 + 40*2^(d.shape.n-4),38,118]
+
+def publicBytes (d : Description) : ℕ :=
+  (d.pubs.map fun t => if t == .ext then 20 else 4).sum
+
+def boundSeedSize (d : Description) := d.seedLen + 69 + publicBytes d
+def unboundSeedSize (d : Description) := d.seedLen + 37 + publicBytes d
+def openingSize (d : Description) := d.domains.opening.length + 33
+
+def reserved (d : Description) : List (ℕ × List ℕ) :=
+  [(66,[82,2]),(34 + 16*d.shape.nBase + 80*d.shape.nC1,[16,113]),
+   (34 + 80*d.shape.nC2,[16,241]),(194,[16,114])]
+
+def separateInit (d : Description) (n : ℕ) (tag : List ℕ) : Bool :=
+  37 < n && !(frameLengths d).contains n &&
+  (reserved d).all fun r => n != r.1 || tag.take 2 != r.2
+
+/-- S12 concerns the two transcript initialisations for both the AIR-bound and
+unbound seed formats. The second byte of a one-byte seed domain is the binding
+flag (1 when AIR-bound, 0 when unbound). -/
+def s12 (d : Description) : Bool :=
+  let a := d.domains
+  a.opening.length ≤ 255 && a.variant < 256 &&
+  a.seed.all (· < 256) && a.opening.all (· < 256) &&
+  (boundSeedSize d != openingSize d || (a.seed ++ [1]).take 2 != a.opening.take 2) &&
+  (unboundSeedSize d != openingSize d || (a.seed ++ [0]).take 2 != a.opening.take 2) &&
+  separateInit d (boundSeedSize d) (a.seed ++ [1]) &&
+  separateInit d (unboundSeedSize d) (a.seed ++ [0]) &&
+  separateInit d (openingSize d) a.opening
+
+def Scope (d : Description) : Prop := s8 d = true ∧ s9 d = true ∧ s10 d = true ∧ s11 d = true ∧ s12 d = true
 
 end StarkGen.Bytecode

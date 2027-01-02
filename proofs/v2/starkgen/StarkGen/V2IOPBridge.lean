@@ -12,9 +12,9 @@ to the parametric objects at the configuration `v2`:
   (the out-of-domain points `Triple E` become `Fin 3 → E`), `msgsOf`,
   `linksOf`, `relOf` (width 31), `scanOf`, `slotsV2` (lanes 31, 32 and sums
   `(0, 1)`, `(2, 3)`);
-* the tape equivalence `tapeEquiv : V2 Coins ≃ Coins v2 (geo D) m`, which is
-  the identity on every coordinate except the out-of-domain draw
-  (`tripleEquiv`);
+* the tape equivalence `tapeEquiv`, which pairs a V2 tape with a permutation
+  of the query positions. The fixed V2 enumeration uses the identity.
+  The OOD draw uses `tripleEquiv`;
 * `stratTo` and `proverTo`, which read the V2 strategy and prover through
   the inverse history map, with the message conversions `ofV2`, `candOfV2`,
   `batchOfV2`, `foldOfV2` of layers 1 to 4.
@@ -101,7 +101,7 @@ def coinTo : (i : Test) → (V2.Sound.IOP.Game D m i).coins → (Game v2 (geo D)
   | .kappa, c => c
   | .fold₀, c => c
   | .fold₁, c => c
-  | .queries, c => c
+  | .queries, c => (c, Equiv.refl _)
   | .residual, c => c
   | .finalBatch, c => c
   | .finalRounds, c => c
@@ -118,31 +118,38 @@ def coinFrom : (i : Test) → (Game v2 (geo D) m i).coins → (V2.Sound.IOP.Game
   | .kappa, c => c
   | .fold₀, c => c
   | .fold₁, c => c
-  | .queries, c => c
+  | .queries, c => c.1
   | .residual, c => c
   | .finalBatch, c => c
   | .finalRounds, c => c
 
 theorem coin_from_to (i : Test) (c : (V2.Sound.IOP.Game D m i).coins) :
     coinFrom D m i (coinTo D m i c) = c := by
-  cases i <;> first | rfl | exact (StarkGen.V2.tripleEquiv _).apply_symm_apply c
-
-theorem coin_to_from (i : Test) (c : (Game v2 (geo D) m i).coins) :
-    coinTo D m i (coinFrom D m i c) = c := by
-  cases i <;> first | rfl | exact (StarkGen.V2.tripleEquiv _).symm_apply_apply c
+  cases i <;> rfl
 
 def tapeTo (r : V2.Sound.IOP.Coins D m) : Coins v2 (geo D) m := fun i => coinTo D m i (r i)
 def tapeFrom (r : Coins v2 (geo D) m) : V2.Sound.IOP.Coins D m := fun i => coinFrom D m i (r i)
 
-/-- The tapes of the two games correspond coordinate by coordinate. -/
-def tapeEquiv : V2.Sound.IOP.Coins D m ≃ Coins v2 (geo D) m where
-  toFun := tapeTo D m
-  invFun := tapeFrom D m
-  left_inv r := funext fun i => coin_from_to D m i (r i)
-  right_inv r := funext fun i => coin_to_from D m i (r i)
+abbrev QueryPerm := Equiv.Perm (Fin 21)
 
-theorem to_from (r : Coins v2 (geo D) m) : tapeTo D m (tapeFrom D m r) = r :=
-  (tapeEquiv D m).right_inv r
+/-- V2 uses a fixed enumeration. Include an independent permutation when
+transporting counting measure to the ordered game. -/
+def tapeEquiv : (V2.Sound.IOP.Coins D m × QueryPerm) ≃ Coins v2 (geo D) m where
+  toFun r := by
+    intro i
+    cases i
+    case queries => exact (r.1 .queries,r.2)
+    all_goals exact tapeTo D m r.1 _
+  invFun r := (tapeFrom D m r, (r .queries : OrderedSample v2 (Fin 524288)).2)
+  left_inv r := by
+    apply Prod.ext
+    · funext i
+      cases i <;> rfl
+    · rfl
+  right_inv r := by
+    funext i
+    cases i <;> try rfl
+    exact (StarkGen.V2.tripleEquiv (Outside m)).symm_apply_apply (r .ood)
 
 def histFrom {i : Test} (h : History (Game v2 (geo D) m) i) : History (V2.Sound.IOP.Game D m) i :=
   fun j => coinFrom D m j.val (h j)

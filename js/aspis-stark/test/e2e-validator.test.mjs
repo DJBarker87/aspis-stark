@@ -666,12 +666,11 @@ test(
         sessionRemaining: 0,
       }));
 
-      // 10. Custom caller CPI instruction (invoking example caller with custom record account via buildInstruction)
+      // 10. Custom caller CPI instruction (invoking example caller via buildInstruction)
       //     + wallet-batch FeeSponsor co-signing.
       const batchUser = await generateTestSigner();
       await airdropAndConfirm(batchUser.address);
-      const customRecSeed = 'custrec1';
-      const customRecord = await deriveCreateWithSeedAddress(batchUser.address, customRecSeed, DEVNET_PROGRAMS.caller);
+      const customRecord = await deriveCreateWithSeedAddress(batchUser.address, RECORD_SEED, DEVNET_PROGRAMS.caller);
       const recRent = await baseRpc.getMinimumBalanceForRentExemption(RECORD_BYTES);
       const batchSponsor = createKeypairFeeSponsor(sponsorSigner);
       const sponsoredBatchRes = await aspis.proveAndVerify({
@@ -689,7 +688,7 @@ test(
                 payer: ctx.userAddress,
                 base: ctx.userAddress,
                 newAccount: customRecord,
-                seed: customRecSeed,
+                seed: RECORD_SEED,
                 lamports: recRent,
                 space: RECORD_BYTES,
                 owner: ctx.programs.caller,
@@ -700,6 +699,7 @@ test(
                 airAccount: ctx.airAccount,
                 proofAccount: ctx.proofAccount,
                 recordAccount: customRecord,
+                authority: ctx.userAddress,
                 publicSource: { kind: 'inline', bytes: ctx.publicInputs },
               }),
             ];

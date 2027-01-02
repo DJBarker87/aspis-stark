@@ -87,7 +87,7 @@ theorem semantic_of (hf : Nat.card E = (2^31-1)^5) (hreg : Registered d) (scope 
   let f := summand pub bit ξ (data c D v) (w .copy) (w .theta) (w .equality) (w .mu) (w .eta) zk
   obtain ⟨j,hj⟩ := record.recorded f
     (terminal_value pub bit ξ _ _ _ _ _ _ D zk hreg.2.1)
-    (summand_degree pub bit ξ _ _ _ _ _ _ zk hreg.1 scope.2.2.2 mask)
+    (summand_degree pub bit ξ _ _ _ _ _ _ zk hreg.1 scope.2.2.2.1 mask)
   refine ⟨record.row,record.eq,record.sums,record.total,record.sent,j,?_⟩
   have two : (2:E) ≠ 0 := by simpa using natCast_ne_zero hf 2 (by omega) (by omega)
   have hn : 0 < c.n := lt_of_lt_of_le (by omega) (dim hreg.1)

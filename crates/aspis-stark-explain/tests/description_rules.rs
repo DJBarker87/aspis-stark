@@ -294,6 +294,18 @@ fn s8_to_s11_and_v2_features() {
     d.fill_counts();
     d_names(&d, true, "S9");
 
+    // S9 helper alias: h1 and h2 loaded at identity from the same helper column.
+    let mut d = scoped(PRG, |_| {});
+    let pos = d.program.iter().position(|i| matches!(i, Instr::LdCols { col: 3, m: 2, open: 0, .. })).unwrap();
+    let Instr::LdCols { d: reg, .. } = d.program[pos] else { unreachable!() };
+    d.program.splice(pos..=pos, [
+        Instr::LdCol { d: reg, col: 3, open: 0 },
+        Instr::LdCol { d: reg + 1, col: 3, open: 0 },
+    ]);
+    d.fill_counts();
+    let r = d_names(&d, true, "S9");
+    assert_eq!(r.failure.unwrap().check, "scope-helper-alias");
+
     // S10: passing register 0 as LOGUP activity instead of 1 or SELSUM.
     let mut d = scoped(PRG, |_| {});
     replace_first(&mut d, |i| match i {

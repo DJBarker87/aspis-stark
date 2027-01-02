@@ -11,6 +11,7 @@ use std::panic::Location;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rows {
     pub(crate) log: u8,
+    count: usize,
 }
 
 impl Rows {
@@ -18,7 +19,7 @@ impl Rows {
         self.log
     }
     pub fn count(self) -> usize {
-        1usize << self.log
+        self.count
     }
 }
 
@@ -30,19 +31,14 @@ pub fn rows(r: usize) -> Rows {
         log += 2;
     }
     assert!(log <= 20, "rows: at most 2^20 rows");
-    Rows { log }
+    Rows { log, count: 1 << log }
 }
 
-/// At least `r` active rows for a masked circuit (`masked(true)`), rounded up to an
-/// odd power of two in `7..=19` (128, 512, 2,048, ..., 524,288) so that doubling for
-/// the padding half yields an even `log_rows` in `8..=20`. Panics above `2^19`.
+/// Exactly `r` logical rows. Use with `masked(true)`. The compiler adds
+/// the required padding and preserves the logical last row.
 pub fn active_rows(r: usize) -> Rows {
-    let mut log = 7u8;
-    while (1usize << log) < r {
-        log += 2;
-    }
-    assert!(log <= 19, "active_rows: at most 2^19 active rows");
-    Rows { log }
+    assert!((1..1 << 20).contains(&r), "active_rows: expected 1..2^20");
+    Rows { log: r.next_power_of_two().ilog2() as u8, count: r }
 }
 
 /// Where a constraint applies.
@@ -187,10 +183,21 @@ impl DotBlockMut<'_> {
     }
 }
 
+/// Masking layout when `Circuit::masked(true)` is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskLayout {
+    /// Active interval `[0, A)` (`FLAG_PREFIX | FLAG_INTERVAL`) with the
+    /// smallest trace `N` and largest `A` that the registration rules allow.
+    Interval,
+    /// Legacy half-trace prefix `[0, N/2)` (`FLAG_PREFIX` only, `active = []`).
+    Prefix,
+}
+
 /// A circuit: named columns, public inputs and constraints over `rows` rows.
 pub struct Circuit {
     pub(crate) rows: Rows,
     pub(crate) masked: bool,
+    pub(crate) mask_layout: MaskLayout,
     pub(crate) columns: Vec<String>,
     pub(crate) publics: Vec<String>,
     /// Public-input types (`0` = base M31, `1` = bit in `{0, 1}`).
@@ -209,6 +216,7 @@ impl Circuit {
         Circuit {
             rows,
             masked: false,
+            mask_layout: MaskLayout::Interval,
             columns: Vec::new(),
             publics: Vec::new(),
             pub_types: Vec::new(),
@@ -222,19 +230,35 @@ impl Circuit {
         }
     }
 
-    /// Enable or disable prefix masking (`FLAG_PREFIX`, format version 2).
+    /// Enable or disable witness masking (`FLAG_PREFIX`, format version 2).
     ///
-    /// When enabled, the circuit is laid out in the active prefix (`x[0] = 0`)
-    /// and the compiled trace doubles (rounded up to the next even `log_rows`)
-    /// to carry the random padding half (`x[0] = 1`).
+    /// By default (`MaskLayout::Interval`), the compiler gates the logical
+    /// rows inside a public active interval `[0, A)` (`FLAG_INTERVAL`) and
+    /// chooses the smallest admissible trace with the largest `A` allowed by
+    /// the registration rules. Use [`Circuit::masked_prefix`] or
+    /// [`Circuit::compile_prefix`] to explicitly select the legacy half-trace
+    /// prefix layout (`A = N/2`).
     pub fn masked(&mut self, on: bool) -> &mut Self {
         self.masked = on;
         self
     }
 
-    /// Whether prefix masking (`FLAG_PREFIX`) is enabled on this circuit.
+    /// Enable or disable explicit legacy prefix masking (`FLAG_PREFIX` only,
+    /// `A = N/2`, no `FLAG_INTERVAL` suffix).
+    pub fn masked_prefix(&mut self, on: bool) -> &mut Self {
+        self.masked = on;
+        self.mask_layout = if on { MaskLayout::Prefix } else { MaskLayout::Interval };
+        self
+    }
+
+    /// Whether witness masking (`FLAG_PREFIX`) is enabled on this circuit.
     pub fn is_masked(&self) -> bool {
         self.masked
+    }
+
+    /// Active masking layout (`MaskLayout::Interval` by default).
+    pub fn mask_layout(&self) -> MaskLayout {
+        self.mask_layout
     }
 
     /// Active circuit rows.
@@ -242,15 +266,13 @@ impl Circuit {
         self.rows
     }
 
-    /// Total rows of the compiled trace (`rows` when unmasked; doubled and
-    /// rounded up to an even `log_rows` when masked).
+    /// Minimum trace size before degree and observation checks.
+    /// The compiled report gives the size after parameter selection.
     pub fn trace_rows(&self) -> Rows {
-        if !self.masked {
-            self.rows
-        } else {
-            let log = if self.rows.log % 2 == 1 { self.rows.log + 1 } else { self.rows.log + 2 };
-            Rows { log }
-        }
+        if !self.masked { return self.rows; }
+        let mut log = 8;
+        while (1usize << log) <= self.rows.count() { log += 2; }
+        Rows { log, count: 1 << log }
     }
 
     fn scoped(&self, name: &str) -> String {

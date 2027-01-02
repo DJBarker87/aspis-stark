@@ -36,7 +36,7 @@ def fibDesc : Description where
   tables := []
   nRegs := 23
   code := fibCode
-  seedLen := 25
+  domains := .ascii "aspis-stark-air test seed" "aspis-stark-air test opening" 1
   slotNodes := (347, 347, 307)
 
 /-- The five Fibonacci lanes: the two transitions gated by `1 - last`, and
@@ -105,7 +105,7 @@ def chainDesc (P : Poseidon2) : Description where
   tables := []
   nRegs := 235
   code := chainCode
-  seedLen := 25
+  domains := .ascii "aspis-stark-air test seed" "aspis-stark-air test opening" 1
   slotNodes := (347, 347, 307)
 
 theorem foldl_cs (d : Description) (env : Env F) :

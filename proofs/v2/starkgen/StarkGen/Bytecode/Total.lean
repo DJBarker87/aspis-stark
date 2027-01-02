@@ -120,6 +120,41 @@ theorem helper_total (hv : validOk d = true) (hs : scopeOk d = true)
   simp only [pad,ite_false]
   exact (by rw [sum_point hv hs h8 h9 e f h, he]; rfl)
 
+theorem below_bool (A j : ℕ) (ha : A ≤ 2^n) (hj : j < 2^n) :
+    below A (bitPt n j : Fin n → E) = if j < A then 1 else 0 := by
+  unfold below
+  rw [sum_congr (g := fun k => if k = j then (1:E) else 0) rfl
+    (fun k hk => eq_indicator ((mem_range.mp hk).trans_le ha) hj)]
+  simp
+
+theorem run_bool (rs : List (ℕ × ℕ)) (ok : orderedRows n rs = true)
+    (j : ℕ) (hj : j < 2^n) :
+    runGate rs (bitPt n j : Fin n → E) = if containsRow rs j then 1 else 0 := by
+  simp only [orderedRows,Bool.and_eq_true,List.all_eq_true,decide_eq_true_eq] at ok
+  induction rs with
+  | nil => simp [runGate,containsRow]
+  | cons p ps ih =>
+    obtain ⟨l,u⟩ := ok.1 p List.mem_cons_self
+    obtain ⟨gap,tail⟩ := List.pairwise_cons.mp ok.2
+    have rec' := ih ⟨fun q h => ok.1 q (List.mem_cons_of_mem _ h),tail⟩
+    change below p.2 _ - below p.1 _ + runGate ps _ = _
+    rw [below_bool _ _ u.le hj,below_bool _ _ (l.trans u).le hj,rec']
+    have single : j < p.2 → containsRow ps j = false := by
+      intro h
+      simp only [containsRow,List.any_eq_false]
+      intro q hq
+      have := gap q hq
+      simp [not_le.mpr (h.trans this)]
+    have eq : containsRow (p::ps) j = ((decide (p.1 ≤ j) && decide (j < p.2)) ||
+        containsRow ps j) := by simp [containsRow]
+    rw [eq]
+    by_cases h : j < p.2
+    · rw [single h]
+      by_cases k : j < p.1
+      · simp [k,h,not_le.mpr k]
+      · simp [k,h,le_of_not_gt k]
+    · simp [h,not_lt.mpr (l.le.trans (le_of_not_gt h))]
+
 theorem gate_bit (hv : validOk d = true) (b : IOP.Bits (cfgOf d)) :
     let e := atPoint pub bit ξ tr z θ ζ μ η (boolPt b)
     let pad := padding d ((rowBits (dim hv)).symm b)
@@ -127,14 +162,17 @@ theorem gate_bit (hv : validOk d = true) (b : IOP.Bits (cfgOf d)) :
       eqZeta d e * (if pad then 0 else combine (e.ch d.protocol.thetaIndex) (run d e).cs) +
         (if pad then 0 else (run d e).ss.sum) := by
   intro e pad
-  have hn : 0 < (cfgOf d).n := lt_of_lt_of_le (by decide : 0 < 4) (dim hv)
-  have he : e.alpha 0 = if b ⟨0,hn⟩ then 1 else 0 := by
-    simp only [e,atPoint,termEnv,hn,dite_true,boolPt]
-  have hb : pad = (d.masked && b ⟨0,hn⟩) := by
-    exact congrArg (fun t => d.masked && t)
-      (congrFun ((rowBits (dim hv)).apply_symm_apply b) ⟨0,hn⟩)
-  rw [result,gated,he,hb]
-  cases d.masked <;> cases b ⟨0,hn⟩ <;> simp
+  have he : (fun i : Fin d.shape.n => e.alpha i.val) =
+      bitPt (cfgOf d).n (rowIdx ((rowBits (dim hv)).symm b)) := by
+    rw [bool_row]
+    funext i
+    simp only [e,atPoint,termEnv,show i.val < (cfgOf d).n from i.isLt,dite_true]; rfl
+  by_cases hm : d.masked = true
+  · have hg := run_bool _ (valid_rows hv hm) _ (row_lt (dim hv) ((rowBits (dim hv)).symm b)) (E := E)
+    change (fun i : Fin d.shape.n => e.alpha i.val) = bitPt d.shape.n (rowIdx ((rowBits (dim hv)).symm b)) at he
+    simp only [result,hm,ite_true,he,hg,pad,padding,Bool.true_and]
+    cases containsRow (intervals d) (rowIdx ((rowBits (dim hv)).symm b)) <;> simp
+  · simp [result,hm,pad,padding]
 
 theorem boolean_total (hv : validOk d = true) (hs : scopeOk d = true)
     (h8 : s8 d = true) (h9 : s9 d = true) :
@@ -154,5 +192,8 @@ theorem boolean_total (hv : validOk d = true) (hs : scopeOk d = true)
   intro b _
   rw [eq_bit pub bit ξ tr z θ ζ μ η hs, row_at pub bit ξ tr z θ ζ μ η D zk hv hs h8, mul_comm]
 
+#print axioms below_bool
+#print axioms run_bool
+#print axioms gate_bit
 #print axioms boolean_total
 end StarkGen.Bytecode

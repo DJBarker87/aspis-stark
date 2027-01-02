@@ -185,20 +185,105 @@ fn logup_runs(b: &[u8], t: &TableView, k: u64, nw: u64, lanes: u64) -> u64 {
         + sides * LOGUP2_SIDE
 }
 
-/// Ceiling of one instruction of a description that passed rules 1 to 10,
-/// with every gated term open: `ins` starts at the instruction's opcode.
-pub fn instruction(air: &Air, ins: &[u8]) -> u64 {
-    let mut extra = 0u64;
-    let base = instruction_parts(air, ins, &mut |_, _, e| extra += e);
-    base + extra
+fn linc_cu(ins: &[u8]) -> u64 {
+    let m = rd_u8(ins, 3) as usize;
+    let mut c = LINC_BASE;
+    let mut t = 0usize;
+    while t < m {
+        c += if rd_u32(ins, 6 + LINC_TERM_BYTES * t) >= PUB_REF {
+            LINC_TERM_PUB
+        } else {
+            LINC_TERM
+        };
+        t += 1;
+    }
+    c
 }
 
-/// Ceiling of one instruction with every gated term closed; for each gated
-/// term, `gated(public, gate, extra)` receives the further cost when the
-/// term is open (gate 1: open when the bit is 1; gate 2: when it is 0).
-pub fn instruction_parts(air: &Air, ins: &[u8], gated: &mut dyn FnMut(u16, u8, u64)) -> u64 {
-    let b = air.bytes;
-    let n = air.log_rows as u64;
+fn dots_cu_open(ins: &[u8]) -> u64 {
+    let m = rd_u8(ins, 3) as usize;
+    let k = rd_u8(ins, 4) as u64;
+    let open = DOTS_TERM + DOTS_TERM_K * k;
+    let mut c = DOTS_BASE + DOTS_OUT * k;
+    let mut t = 0usize;
+    while t < m {
+        c += open;
+        t += 1;
+    }
+    c
+}
+
+fn lanes_cu_open(ins: &[u8]) -> u64 {
+    let m = rd_u8(ins, 3) as usize;
+    let mut c = LANES_BASE;
+    let mut t = 0usize;
+    while t < m {
+        let at = 4 + LANES_TERM_BYTES * t;
+        let gate = rd_u8(ins, at + 6);
+        if gate == 0 {
+            c += if rd_u32(ins, at + 2) >= PUB_REF {
+                LANES_TERM_PUB
+            } else {
+                LANES_TERM
+            };
+        } else {
+            c += LANES_GATED;
+        }
+        t += 1;
+    }
+    c
+}
+
+fn dots_cu_parts<F: FnMut(u16, u8, u64)>(ins: &[u8], gated: &mut F) -> u64 {
+    let m = rd_u8(ins, 3) as usize;
+    let k = rd_u8(ins, 4) as u64;
+    let open = DOTS_TERM + DOTS_TERM_K * k;
+    let mut c = DOTS_BASE + DOTS_OUT * k;
+    let mut t = 0usize;
+    while t < m {
+        let at = 6 + DOTS_TERM_BYTES * t;
+        let gate = rd_u8(ins, at + 6);
+        if gate == 0 {
+            c += open;
+        } else {
+            c += DOTS_SKIP;
+            gated(rd_u16(ins, at + 7), gate, open - DOTS_SKIP);
+        }
+        t += 1;
+    }
+    c
+}
+
+fn lanes_cu_parts<F: FnMut(u16, u8, u64)>(ins: &[u8], gated: &mut F) -> u64 {
+    let m = rd_u8(ins, 3) as usize;
+    let mut c = LANES_BASE;
+    let mut t = 0usize;
+    while t < m {
+        let at = 4 + LANES_TERM_BYTES * t;
+        let gate = rd_u8(ins, at + 6);
+        if gate == 0 {
+            c += if rd_u32(ins, at + 2) >= PUB_REF {
+                LANES_TERM_PUB
+            } else {
+                LANES_TERM
+            };
+        } else {
+            c += LANES_SKIP;
+            gated(rd_u16(ins, at + 7), gate, LANES_GATED - LANES_SKIP);
+        }
+        t += 1;
+    }
+    c
+}
+
+fn instruction_raw(
+    b: &[u8],
+    n: u64,
+    n_small: u32,
+    set_at: &[usize; 16],
+    table_at: &[usize; 4],
+    ins: &[u8],
+) -> u64 {
     match ins[0] {
         OP_ADD => ADD,
         OP_SUB => SUB,
@@ -212,19 +297,10 @@ pub fn instruction_parts(air: &Air, ins: &[u8], gated: &mut dyn FnMut(u16, u8, u
         OP_PACK4 => PACK4,
         OP_PMA => PMA,
         OP_SUM => SUM_BASE + SUM_TERM * rd_u8(ins, 3) as u64,
-        OP_LINC => {
-            let m = rd_u8(ins, 3) as usize;
-            let mut c = LINC_BASE;
-            let mut t = 0usize;
-            while t < m {
-                c += if rd_u32(ins, 6 + LINC_TERM_BYTES * t) >= PUB_REF { LINC_TERM_PUB } else { LINC_TERM };
-                t += 1;
-            }
-            c
-        }
+        OP_LINC => linc_cu(ins),
         OP_LDCOL => LDCOL,
         OP_LDPUB => {
-            if (rd_u16(ins, 3) as u32) < air.n_small {
+            if (rd_u16(ins, 3) as u32) < n_small {
                 LDPUB
             } else {
                 LDPUB_EXT
@@ -238,44 +314,11 @@ pub fn instruction_parts(air: &Air, ins: &[u8], gated: &mut dyn FnMut(u16, u8, u
         OP_EMITSUM => EMITSUM,
         OP_SELPROD => SELPROD_BASE + SELPROD_TERM * (1u64 << rd_u8(ins, 4)),
         OP_ROWSEL => ROWSEL_BASE + ROWSEL_TERM * n,
-        OP_SELSUM => selsum(b, air.set_at[rd_u8(ins, 3) as usize]),
-        OP_DOTS => {
-            let (m, k) = (rd_u8(ins, 3) as usize, rd_u8(ins, 4) as u64);
-            let open = DOTS_TERM + DOTS_TERM_K * k;
-            let mut c = DOTS_BASE + DOTS_OUT * k;
-            let mut t = 0usize;
-            while t < m {
-                let at = 6 + DOTS_TERM_BYTES * t;
-                let gate = rd_u8(ins, at + 6);
-                if gate == 0 {
-                    c += open;
-                } else {
-                    c += DOTS_SKIP;
-                    gated(rd_u16(ins, at + 7), gate, open - DOTS_SKIP);
-                }
-                t += 1;
-            }
-            c
-        }
-        OP_LANES => {
-            let m = rd_u8(ins, 3) as usize;
-            let mut c = LANES_BASE;
-            let mut t = 0usize;
-            while t < m {
-                let at = 4 + LANES_TERM_BYTES * t;
-                let gate = rd_u8(ins, at + 6);
-                if gate == 0 {
-                    c += if rd_u32(ins, at + 2) >= PUB_REF { LANES_TERM_PUB } else { LANES_TERM };
-                } else {
-                    c += LANES_SKIP;
-                    gated(rd_u16(ins, at + 7), gate, LANES_GATED - LANES_SKIP);
-                }
-                t += 1;
-            }
-            c
-        }
+        OP_SELSUM => selsum(b, set_at[rd_u8(ins, 3) as usize]),
+        OP_DOTS => dots_cu_open(ins),
+        OP_LANES => lanes_cu_open(ins),
         OP_POS2 => POS2,
-        OP_LOGUP => match table_view(b, air.table_at[rd_u8(ins, 3) as usize]) {
+        OP_LOGUP => match table_view(b, table_at[rd_u8(ins, 3) as usize]) {
             Ok(t) => logup(b, &t, rd_u8(ins, 4) as u64),
             Err(_) => 0,
         },
@@ -283,11 +326,90 @@ pub fn instruction_parts(air: &Air, ins: &[u8], gated: &mut dyn FnMut(u16, u8, u
     }
 }
 
+fn instruction_parts_raw<F: FnMut(u16, u8, u64)>(
+    b: &[u8],
+    n: u64,
+    n_small: u32,
+    set_at: &[usize; 16],
+    table_at: &[usize; 4],
+    ins: &[u8],
+    gated: &mut F,
+) -> u64 {
+    match ins[0] {
+        OP_ADD => ADD,
+        OP_SUB => SUB,
+        OP_MUL => MUL,
+        OP_SQR => SQR,
+        OP_SQSUB => SQSUB,
+        OP_MULC => MULC,
+        OP_ADDC => ADDC,
+        OP_MULP => MULP,
+        OP_FMA => FMA,
+        OP_PACK4 => PACK4,
+        OP_PMA => PMA,
+        OP_SUM => SUM_BASE + SUM_TERM * rd_u8(ins, 3) as u64,
+        OP_LINC => linc_cu(ins),
+        OP_LDCOL => LDCOL,
+        OP_LDPUB => {
+            if (rd_u16(ins, 3) as u32) < n_small {
+                LDPUB
+            } else {
+                LDPUB_EXT
+            }
+        }
+        OP_LDCH => LDCH,
+        OP_LDK => LDK,
+        OP_LDCOLS | OP_LDCHS => LOADS_BASE + LOADS_TERM * rd_u16(ins, 5) as u64,
+        OP_SEL => SEL,
+        OP_EMIT => EMIT,
+        OP_EMITSUM => EMITSUM,
+        OP_SELPROD => SELPROD_BASE + SELPROD_TERM * (1u64 << rd_u8(ins, 4)),
+        OP_ROWSEL => ROWSEL_BASE + ROWSEL_TERM * n,
+        OP_SELSUM => selsum(b, set_at[rd_u8(ins, 3) as usize]),
+        OP_DOTS => dots_cu_parts(ins, gated),
+        OP_LANES => lanes_cu_parts(ins, gated),
+        OP_POS2 => POS2,
+        OP_LOGUP => match table_view(b, table_at[rd_u8(ins, 3) as usize]) {
+            Ok(t) => logup(b, &t, rd_u8(ins, 4) as u64),
+            Err(_) => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Ceiling of one instruction of a description that passed rules 1 to 10,
+/// with every gated term open: `ins` starts at the instruction's opcode.
+pub fn instruction(air: &Air, ins: &[u8]) -> u64 {
+    instruction_raw(
+        air.bytes,
+        air.log_rows as u64,
+        air.n_small,
+        &air.set_at,
+        &air.table_at,
+        ins,
+    )
+}
+
+/// Ceiling of one instruction with every gated term closed; for each gated
+/// term, `gated(public, gate, extra)` receives the further cost when the
+/// term is open (gate 1: open when the bit is 1; gate 2: when it is 0).
+pub fn instruction_parts<F: FnMut(u16, u8, u64)>(air: &Air, ins: &[u8], gated: &mut F) -> u64 {
+    instruction_parts_raw(
+        air.bytes,
+        air.log_rows as u64,
+        air.n_small,
+        &air.set_at,
+        &air.table_at,
+        ins,
+        gated,
+    )
+}
+
 /// Setup and epilogue of one evaluation: the fixed term, the public-input
 /// decoding and the `eq` weight over `log_rows` coordinates (the combination
 /// of the emitted values is charged to `EMIT` and `EMITSUM`).
 pub fn epilogue(air: &Air) -> u64 {
-    SETUP + EQ_TERM * air.log_rows as u64 + publics(air.n_small as u64, (air.n_pub - air.n_small) as u64) + if air.masked { MASK_GATE } else { 0 }
+    SETUP + EQ_TERM * air.log_rows as u64 + publics(air.n_small as u64, (air.n_pub - air.n_small) as u64) + if air.masked { MASK_GATE + air.gate_cost() } else { 0 }
 }
 
 /// The gate ledger of [`instruction_parts`]: per bit input, the open-term
@@ -304,18 +426,37 @@ pub fn gated_worst(ledger: &[[u64; 2]]) -> u64 {
     s
 }
 
+fn find_instr_pc(code: &[u8], index: u32) -> Option<usize> {
+    let mut pc = 0usize;
+    let mut i = 0u32;
+    let mut found = false;
+    let mut ok = true;
+    while pc < code.len() && !found && ok {
+        if i == index {
+            found = true;
+        } else {
+            match crate::air::instr_len(&code[pc..]) {
+                Some(step) => {
+                    pc += step;
+                    i += 1;
+                }
+                None => ok = false,
+            }
+        }
+    }
+    if found {
+        Some(pc)
+    } else {
+        None
+    }
+}
+
 /// Ceiling of instruction number `index` (from 0) of a valid description, or
 /// `None` past the end of the program.
 pub fn instruction_cost(air: &Air, index: u32) -> Option<u64> {
     let code = &air.bytes[air.code_at..air.code_end];
-    let mut pc = 0usize;
-    let mut i = 0u32;
-    while pc < code.len() {
-        if i == index {
-            return Some(instruction(air, &code[pc..]));
-        }
-        pc += crate::air::instr_len(&code[pc..])?;
-        i += 1;
+    match find_instr_pc(code, index) {
+        Some(pc) => Some(instruction(air, &code[pc..])),
+        None => None,
     }
-    None
 }

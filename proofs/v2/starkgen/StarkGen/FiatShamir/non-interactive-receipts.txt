@@ -1,0 +1,90 @@
+# Compile, axiom, and test receipts for general non-interactive Fiat-Shamir soundness
+
+All Lean compiles ran on BUILD_HOST under Lean 4.36.0-rc2, one capped systemd
+user scope at a time (`MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=0`),
+wrapped in `timeout 900`, with `-j1 -M7000 -DElab.async=false`, and
+`MemAvailable >= 48,335,792 KiB` (~46.1 GiB) before every compile.
+No file contained `sorry`, `sorryAx`, `native_decide`, `Lean.ofReduceBool`,
+`Lean.trustCompiler`, or any new axiom.
+
+## 1. Clean closure compile of new Fiat-Shamir modules
+
+Format: `target  exit  wall_s  peak_rss_kib  swaps  sha256`
+
+StarkGen/FiatShamir/Grammar.lean      0  4.46  3288644  0  0a9ceb75668b2ae70f572a3ac5685c34d8ff5c737affc460340a8c5b7ee85514
+StarkGen/FiatShamir/Schedule.lean     0  3.72  3896776  0  67e691ea67c972d82123e1a121ef3974102788e99bc0b20cf11142865a278195
+StarkGen/FiatShamir/Restoration.lean  0  2.82  3893396  0  0176c34fd6b741cf194744855371d3c797f838538f57822ab56923cf6d90294d
+StarkGen/FiatShamir/Soundness.lean    0  2.25  3899208  0  954030b9059e6931f6f86e3a1e63a46a116eff1b1bac90493ec80097822c4726
+
+## 2. Modified Step 1 and dependent Bytecode modules
+
+StarkGen/Bytecode/Checks.lean               0    2.32  2268220  0  ecf5465d9d835e4e2dd22dc92343a5f644f25c8c00e289f242fe700fe05f1a5b
+StarkGen/Bytecode/Wire.lean                 0    1.74  3245744  0  9a382ef33f725e7f7afd1f2ff51981b1276075c1422c340aee675d94bd0f1c91
+StarkGen/Bytecode/Model.lean                0    2.28  3865580  0  e1d37b29ab59ecb460cec886e5d2ee93ca401384f36a3fb12572e565a1329cc1
+StarkGen/Bytecode/Declared.lean             0    2.21  3872176  0  bbb7d7ed908ea2a6caea1e9added8619946de88e32d06408b6ae0ec0153134f5
+StarkGen/Bytecode/PaymentRegistered.lean    0   71.59  5252536  0  bd37a38287097168fbff12cfe1ee77a5e0aadab44b2fada739882a940de549b7
+StarkGen/Bytecode/Fibonacci.lean            0    5.45  3306976  0  4aa2f2bfc53a8e7a0ef0dccb4bfee1919d04794405b4183749e974a936e656e4
+StarkGen/Bytecode/PaymentDecode.lean        0    6.34  3384664  0  e84fcbf9284ff073cfdb77a56f36107f9898fac947c4d0b8e28dc8cdf4576d54
+StarkGen/Bytecode/Instances.lean            0    8.53  3529600  0  02949e2872bb8dedd773b17c8018479e8a3d70f33fb1557f70306bfce1aa2e1d
+StarkGen/Bytecode/Differential.lean         0  107.10  3257924  0  5a62d05d31cdfb2b46ef296fb55a5cc5b948256204b48372ae7236fbe6940cb1
+StarkGen/Bytecode/PrefixInterpolation.lean  0    1.42  3562620  0  bb403f142ddf4809250e19be8e805dbf4dd01b2d8d7931affdef20e766d3c6f1
+
+## 3. `#print axioms` audit (all headline theorems)
+
+StarkGen.FiatShamir.roundtrip                            : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.distinct                             : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_parent                         : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_leaf                           : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_seed                           : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_opening                        : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_semFramed                      : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_openFramed                     : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.parse_short                          : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.scan_densityN                        : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genGrouped_density                   : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genEncodable                         : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genLimits                            : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genBytes                             : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genCausal                            : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genRealisation                       : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genReadLimit_le_pow128               : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.all_reads                            : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.GenRoot.correct                      : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.genReplace                           : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_clean_draw                       : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_outside                          : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_explained                        : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_extractable                      : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_per_stage                        : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_stage_bound                      : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_weighted                         : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.gen_missing                          : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.registered_non_interactive           : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.registered_non_interactive_verifier  : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.registered_non_interactive_declared  : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.registered_non_interactive_total_queries : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.payment_v2_params_eq                 : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.payment_v2_non_interactive           : [propext, Classical.choice, Quot.sound]
+StarkGen.FiatShamir.fibonacci_10_13_non_interactive      : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Payment.registered_v1                  : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Payment.registered_v2                  : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Payment.scope_v1                       : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Payment.scope_v2                       : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Payment.decode_v1                      : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Payment.decode_v2                      : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Fibonacci.registered_10_13             : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Fibonacci.registered_10_14             : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.Fibonacci.registered_12_13             : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.registered_model                       : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.registered_concrete                    : [propext, Classical.choice, Quot.sound]
+StarkGen.Bytecode.registered_declared                    : [propext, Classical.choice, Quot.sound]
+
+## 4. Rust test suites
+
+* `nice -n 10 cargo test --manifest-path crates/aspis-stark-air/Cargo.toml -j2 --features builder`:
+  46 passed, 0 failed (includes `s12_bad_domains_refused` and
+  `s12_accepted_domains_and_agreement` covering payments, Fibonacci/chain, all
+  four ready-made circuit configs, and 11 Lean/Rust S12 + decode agreement vectors).
+* `nice -n 10 cargo test --manifest-path crates/aspis-stark-air-payment-tests/Cargo.toml -j2 --test payment_diff`:
+  6 passed, 0 failed (includes `payment_air_is_valid` calling `register()` on
+  the 9,260-byte payment AIR).

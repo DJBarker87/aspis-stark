@@ -19,6 +19,7 @@ extern crate std;
 pub mod air;
 pub mod ceiling;
 pub mod cu;
+mod declared;
 pub mod eval;
 pub mod field;
 pub mod format;
@@ -28,6 +29,7 @@ pub mod logup;
 pub use aspis_stark::ok128;
 pub mod poseidon;
 pub mod register;
+mod sparse;
 pub mod validate;
 
 #[cfg(feature = "builder")]

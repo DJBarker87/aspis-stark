@@ -287,12 +287,28 @@ def eqZeta (d : Description) (env : Env F) : F :=
   ∏ j ∈ range d.shape.n,
     (1 - env.ch (d.protocol.zc + j) - env.alpha j + 2 * env.ch (d.protocol.zc + j) * env.alpha j)
 
-/-- The gate acts after both sums, including S9. -/
-def gated (d : Description) (x v : F) : F := if d.masked then (1 - x) * v else v
+/-- sparse.rs::intervals after decoding the Shape suffix. -/
+def intervals (d : Description) : List (ℕ × ℕ) :=
+  if d.interval || d.activeRuns then d.active else [(0, 2^(d.shape.n-d.masked.toNat))]
 
-/-- The evaluation result (section 2). -/
+def containsRow (rs : List (ℕ × ℕ)) (j : ℕ) : Bool :=
+  rs.any fun p => p.1 ≤ j && j < p.2
+
+def eqAt (n : ℕ) (y : Fin n → F) (k : ℕ) : F :=
+  ∏ j : Fin n, pick (k.testBit (n - 1 - j.val)) (y j)
+
+def below {n : ℕ} (A : ℕ) (x : Fin n → F) := ∑ j ∈ range A, eqAt n x j
+
+def stepBit (a : Bool) (z v : F) :=
+  if a then 1 - z * (1 - v) else (1 - z) * v
+
+/-- sparse.rs::gate. The implicit half reduces to the old factor by below_half. -/
+def runGate {n : ℕ} (rs : List (ℕ × ℕ)) (x : Fin n → F) :=
+  (rs.map fun p => below p.2 x - below p.1 x).sum
+
+/-- eval.rs::combine gates both sums, before adding the mask. -/
 def result (d : Description) (env : Env F) : F :=
-  gated d (env.alpha 0)
-    (eqZeta d env * combine (env.ch d.protocol.thetaIndex) (run d env).cs + (run d env).ss.sum)
+  let v := eqZeta d env * combine (env.ch d.protocol.thetaIndex) (run d env).cs + (run d env).ss.sum
+  if d.masked then runGate (intervals d) (fun i : Fin d.shape.n => env.alpha i.val) * v else v
 
 end StarkGen.Bytecode

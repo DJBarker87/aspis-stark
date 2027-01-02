@@ -13,6 +13,10 @@ use aspis_stark_circuit::{
 pub struct PreimageConfig {
     /// Number of M31 field elements in the private preimage (`len >= 1`). Default: `10` (~310 bits).
     pub len: usize,
+    /// Number of public M31 elements for an optional transcript-bound payload (for example
+    /// `9` for a 32-byte recipient address encoded via [`crate::templates::encode_bytes32`],
+    /// or `0` to omit). Default: `9`.
+    pub bound_len: usize,
     /// Nonzero M31 domain separator (`0 < domain < P`). Default: `DOMAIN_PREIMAGE` (`0x50524549`).
     pub domain: u32,
     /// Enable version-2 prefix masking (`FLAG_PREFIX`, zero-knowledge witness hiding).
@@ -22,7 +26,7 @@ pub struct PreimageConfig {
 
 impl Default for PreimageConfig {
     fn default() -> Self {
-        PreimageConfig { len: 10, domain: DOMAIN_PREIMAGE, masked: true }
+        PreimageConfig { len: 10, bound_len: 9, domain: DOMAIN_PREIMAGE, masked: true }
     }
 }
 
@@ -31,12 +35,18 @@ impl Default for PreimageConfig {
 pub struct PreimagePublic {
     /// The 10-element Poseidon2-24 digest `hash(config.domain, preimage)`.
     pub digest: [u32; 10],
+    /// Optional transcript-bound payload (`config.bound_len` M31 elements), such as a recipient
+    /// address split into field elements via [`crate::templates::encode_bytes32`].
+    pub bound: Vec<u32>,
 }
 
 impl PreimagePublic {
-    /// Public-input vector in the circuit's declaration order.
+    /// Public-input vector in the circuit's declaration order (`digest || bound`).
     pub fn to_publics(&self) -> Vec<u32> {
-        self.digest.to_vec()
+        let mut out = Vec::with_capacity(10 + self.bound.len());
+        out.extend_from_slice(&self.digest);
+        out.extend_from_slice(&self.bound);
+        out
     }
 }
 
@@ -76,7 +86,7 @@ pub fn preimage(config: PreimageConfig) -> Result<Preimage, CompileError> {
 
     let blocks = config.len.div_ceil(crate::poseidon::RATE).max(1);
     let r = if config.masked {
-        active_rows((16 * blocks).max(512))
+        active_rows((16 * blocks).max(128))
     } else {
         rows(16 * blocks)
     };
@@ -86,6 +96,9 @@ pub fn preimage(config: PreimageConfig) -> Result<Preimage, CompileError> {
     }
     let unit = Poseidon2Unit::new(&mut c, "p2");
     let digest_pub: [PublicInput; 10] = std::array::from_fn(|j| c.public_input(&format!("digest{j}")));
+    let _bound_pub: Vec<PublicInput> = (0..config.bound_len)
+        .map(|j| c.public_input(&format!("bound{j}")))
+        .collect();
     let pre = Wire::inputs("preimage", config.len);
     let out = hash(&mut c, &unit, config.domain, &pre);
     for j in 0..10 {
@@ -113,9 +126,13 @@ impl Preimage {
     /// Build the trace witness from typed public and private inputs.
     pub fn witness(&self, public: &PreimagePublic, witness: &PreimageWitness) -> Result<Trace, WitnessError> {
         assert_eq!(witness.preimage.len(), self.config.len, "preimage: length mismatch");
+        assert_eq!(public.bound.len(), self.config.bound_len, "preimage: bound length mismatch");
         let mut inp = Inputs::new().set_vec("preimage", witness.preimage.clone());
         for (j, &v) in public.digest.iter().enumerate() {
             inp = inp.set(&format!("digest{j}"), v);
+        }
+        for (j, &v) in public.bound.iter().enumerate() {
+            inp = inp.set(&format!("bound{j}"), v);
         }
         self.circuit.witness(&inp)
     }
@@ -139,6 +156,9 @@ impl Preimage {
 
     /// Verify a proof against `public`.
     pub fn verify(&self, public: &PreimagePublic, proof: &[u8]) -> bool {
+        if public.bound.len() != self.config.bound_len {
+            return false;
+        }
         self.compiled.verify(&public.to_publics(), proof)
     }
 }

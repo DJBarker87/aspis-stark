@@ -29,8 +29,8 @@ pub mod ceiling;
 pub mod layout;
 
 use aspis_stark::field::F;
-use aspis_stark::{AirBinding, Config, ConstraintEvaluator, EvalError};
-use aspis_stark_air::interface::evaluate_pieces;
+use aspis_stark::{AirBinding, Config, ConstraintEvaluator, EvalError, FlatEvaluator};
+use aspis_stark_air::interface::{evaluate_flat, evaluate_pieces};
 use aspis_stark_air::Air;
 use layout::*;
 use solana_program::{
@@ -87,6 +87,13 @@ impl ConstraintEvaluator for AirEvaluator<'_> {
     #[inline(never)]
     fn evaluate(&self, _cfg: &Config, public: &[&[u8]], claims: &[F], point: &[F], challenges: &[F]) -> Result<F, EvalError> {
         evaluate_pieces(&self.air, public, claims, point, challenges).map_err(|_| EvalError)
+    }
+}
+
+impl FlatEvaluator for AirEvaluator<'_> {
+    #[inline(never)]
+    fn evaluate_flat(&self, public: &[u8], claims: &[F], point: &[F], challenges: &[F]) -> Result<F, EvalError> {
+        evaluate_flat(&self.air, public, claims, point, challenges).map_err(|_| EvalError)
     }
 }
 
@@ -239,9 +246,9 @@ fn finalise(air_acc: &AccountInfo, desc_acc: &AccountInfo, air_id: &[u8; 32]) ->
     }
     let info = aspis_stark_air::register(&desc).map_err(|e| ProgramError::Custom(ERR_REGISTER_BASE + e as u32))?;
     let air = aspis_stark_air::view(&desc).map_err(|e| ProgramError::Custom(ERR_REGISTER_BASE + e as u32))?;
-    let cfg = config_of(&air, *air_id);
-    cfg.validate().map_err(|_| err(StarkProgramError::Config))?;
-    let ceil = ceiling::verify_ceiling(&cfg, info.cu_ceiling + ceiling::mask_cost(&air), desc.len(), aspis_stark_air::air::public_buffer_len(&air));
+    let meta = aspis_stark_air::interface::stark_config_meta(&air, AirBinding::Hash(*air_id));
+    meta.validate().map_err(|_| err(StarkProgramError::Config))?;
+    let ceil = ceiling::verify_ceiling_meta(&meta, info.cu_ceiling + ceiling::mask_cost(&air), desc.len(), aspis_stark_air::air::public_buffer_len(&air));
     // The `calibrate` build (measurement only, never deployed) records the ceiling but
     // does not enforce the maximum, so that the ceiling coefficients can be fitted.
     if ceil > MAX_VERIFY_CEILING && !cfg!(feature = "calibrate") {
@@ -276,10 +283,20 @@ pub fn process_verify(program_id: &Pubkey, accounts: &[AccountInfo], public: &[u
     let desc = &data[AIR_HEADER..];
     // The description passed `register` when the account was registered.
     let air = aspis_stark_air::view(desc).map_err(|_| err(StarkProgramError::AirHeader))?;
-    let cfg = config_of(&air, h.air_id);
+    let meta = aspis_stark_air::interface::stark_config_meta(&air, AirBinding::Hash(h.air_id));
+    let (seed_domain, opening_domain) = aspis_stark_air::interface::air_domains(&air);
     let proof = proof_acc.try_borrow_data()?;
-    aspis_stark::verify(&cfg, &[public], &proof, &AirEvaluator { air }, &air.weights(), SolanaDigest)
-        .map_err(|e| ProgramError::Custom(ERR_VERIFY_BASE + core_error_code(e)))?;
+    aspis_stark::verify_flat(
+        &meta,
+        seed_domain,
+        opening_domain,
+        public,
+        &proof,
+        &AirEvaluator { air },
+        &air.weights(),
+        SolanaDigest,
+    )
+    .map_err(|e| ProgramError::Custom(ERR_VERIFY_BASE + core_error_code(e)))?;
     let pub_hash = hashv(&[public]).to_bytes();
     set_return_data(&result_bytes(&h.air_id, &pub_hash));
     heap_report();

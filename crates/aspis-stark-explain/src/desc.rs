@@ -39,7 +39,8 @@ pub fn rule_meaning(rule: &str) -> &'static str {
         "S9" => "the sum terms are empty without a copy table, or consist solely of the seven-instruction LogUp helper tail",
         "S10" => "LOGUP reads the table's row selector blocks and an activity selector covering every table entry row",
         "S11" => "no constraint or sum-term degree reaches 255 where static degree arithmetic saturates",
-        "masking" => "prefix masking requires a valid active-half shape, no XOR or table entries past active_rows, and sufficient padding rows for rank",
+        "S12" => "seed and opening transcript initialisations are separated from short stream requests, framed absorptions, Merkle nodes, and each other",
+        "masking" => "masking requires ordered active intervals, XOR offsets preserving each interval, active table endpoints and enough padding in each query channel",
         "rule 14" => "the configuration meets the 128-bit soundness bound of the Lean model (config_ok128)",
         _ => "",
     }
@@ -75,8 +76,9 @@ fn rule_of(e: Error) -> &'static str {
         Error::ScopeCopy => "S4",
         Error::ScopeConditions => "S5",
         Error::ScopeLanes => "S8",
-        Error::ScopeSums => "S9",
+        Error::ScopeSums | Error::ScopeHelperAlias => "S9",
         Error::ScopeSelectors => "S10",
+        Error::ScopeDomains => "S12",
         Error::Masking => "masking",
         Error::Security => "rule 14",
         Error::Input => "input",
@@ -266,8 +268,8 @@ fn view(b: &[u8]) -> R<Air<'_>> {
     if version == VERSION_1 && flags != 0 {
         return Err(df(Error::Reserved, "reserved", "the reserved header field is 0 in version 1", "version 1 descriptions must have flags = 0").off(10, "header.reserved").val("0", flags.to_string()));
     }
-    if version == VERSION_2 && (flags == 0 || flags & !FLAGS_ALL != 0) {
-        return Err(df(Error::Reserved, "flags", "version 2 sets at least one known flag (FLAG_PREFIX=1, FLAG_LANES=2, FLAG_RUNS=4)", format!("version 2 header flags 0x{flags:04x} are invalid")).off(10, "header.flags").val("non-zero subset of 0x0007", format!("0x{flags:04x}")));
+    if version == VERSION_2 && !valid_v2_flags(flags) {
+        return Err(df(Error::Reserved, "flags", "version 2 sets at least one known flag (FLAG_PREFIX=1, FLAG_LANES=2, FLAG_RUNS=4, FLAG_INTERVAL=8, FLAG_ACTIVE_RUNS=16, FLAG_DECLARED=32)", format!("version 2 header flags 0x{flags:04x} are invalid")).off(10, "header.flags").val("non-zero subset of 0x003f", format!("0x{flags:04x}")));
     }
     let total = rd_u32(b, 12) as usize;
     if total != b.len() || total > MAX_TOTAL_LEN {
@@ -837,8 +839,8 @@ fn validate(air: &Air) -> R<Info> {
     }
     let digits = (n / 2) as usize;
     let want = SHAPE_FIXED + 5 * air.n_open as usize + digits;
-    if air.sec_len[SEC_SHAPE] != want {
-        return Err(df(Error::Length, "shape-length", format!("the Shape section is 8 + 5 n_open + n/2 = {want} bytes"), format!("the Shape section has {} bytes", air.sec_len[SEC_SHAPE])).off(HEADER_BYTES, "directory.Shape").val(want.to_string(), air.sec_len[SEC_SHAPE].to_string()));
+    if !air.layout_length_ok() {
+        return Err(df(Error::Length, "shape-length", format!("the Shape section needs {want} fixed bytes and the declared layout"), format!("the Shape section has {} bytes", air.sec_len[SEC_SHAPE])).off(HEADER_BYTES, "directory.Shape").val(want.to_string(), air.sec_len[SEC_SHAPE].to_string()));
     }
     let mut open_kind = [0u8; MAX_OPEN];
     for o in 0..air.n_open as usize {
@@ -864,8 +866,8 @@ fn validate(air: &Air) -> R<Info> {
                 return Err(shape("opening-duplicate", format!("openings {q} and {o} differ"), oa, &format!("shape.openings[{o}]")).sug(format!("remove opening {o} and read opening {q} instead")));
             }
         }
-        if air.masked && kind == OPEN_XOR && param as usize >= air.active_rows() {
-            return Err(df(Error::Masking, "masking-xor", format!("masked XOR opening {o} mask {param} stays within active_rows = {}", air.active_rows()), format!("masked XOR opening {o} has mask {param} >= active_rows = {}", air.active_rows())).off(oa, &format!("shape.openings[{o}]")));
+        if air.masked && kind == OPEN_XOR && param >= air.alignment() {
+            return Err(df(Error::Masking, "masking-xor", format!("masked XOR opening {o} mask {param} preserves blocks of size {}", air.alignment()), format!("masked XOR opening {o} has mask {param} >= alignment = {}", air.alignment())).off(oa, &format!("shape.openings[{o}]")));
         }
         open_kind[o] = kind;
     }
@@ -918,16 +920,21 @@ fn validate(air: &Air) -> R<Info> {
         }
         _ => return Err(proto("zk", format!("zk is 0 or 1 (it is {zk_byte})"), pr + 10, "protocol.zk")),
     }
+    if air.declared() {
+        if air.check_declaration().is_err() {
+            return Err(df(Error::Masking, "declared-mask", "declared mask layout requires n <= 16, zk = 1, n_c1 = 1, mask_col last, valid boundary dictionary, and disjoint in-range coefficient positions", "the description violates a declared mask layout rule").off(sh, "shape"));
+        }
+    }
     if air.masked {
         let rows = 1u32 << n;
         let h = n * (air.sumcheck_degree + 1);
         let points = air.n_open + 1 + ood_points as u32;
         let fibres = 4 * queries as u32;
-        if b[tau_at] as usize == digits - 1
+        if !air.padding_fits(b[tau_at], queries as u32, 5 * points + fibres)
             || !air.zk || air.n_c1 != 1 || air.mask_col + 1 != air.n_cols || air.n_c2 < 2
-            || rows / 2 - 1 < 5 * points + fibres || rows < h + points - 1 + fibres
+            || rows < h + points - 1 + fibres
         {
-            return Err(df(Error::Masking, "masking-shape", "prefix masking requires tau[0] != n/2 - 1, zk = 1, n_c1 = 1, mask_col last, n_c2 >= 2, and sufficient padding rows for rank", "the description violates a prefix-masking shape or rank-padding condition").off(pr, "protocol"));
+            return Err(df(Error::Masking, "masking-shape", "prefix masking requires capacity in each query channel, zk = 1, n_c1 = 1, mask_col last, n_c2 >= 2, and sufficient padding rows for rank", "the description violates a prefix-masking shape or rank-padding condition").off(pr, "protocol"));
         }
     }
     if air.zc + n > air.n_ch || air.theta >= air.n_ch {
@@ -1190,8 +1197,8 @@ fn validate(air: &Air) -> R<Info> {
                 if col >= air.n_cols || o >= air.n_open {
                     return Err(idx_err(&ck, format!("instruction {idx} (LDCOL) reads a column below n_cols = {} at an opening below n_open = {}", air.n_cols, air.n_open), format!("instruction {idx} (LDCOL) reads column {col} at opening {o}; the circuit has {} columns and {} openings", air.n_cols, air.n_open)));
                 }
-                if air.masked && col + 1 > air.n_cols - 3 {
-                    return Err(ck.err(Error::Masking, "masking-reserved-col", format!("instruction {idx} (LDCOL) does not read the last three reserved masking columns"), format!("instruction {idx} (LDCOL) reads reserved masking column {col} (n_cols = {})", air.n_cols)));
+                if (air.masked && col + 1 > air.n_cols - 3) || (air.declared() && col + 1 > air.mask_col) {
+                    return Err(ck.err(Error::Masking, "masking-reserved-col", format!("instruction {idx} (LDCOL) does not read a reserved masking column"), format!("instruction {idx} (LDCOL) reads reserved masking column {col} (n_cols = {})", air.n_cols)));
                 }
                 ck.write(d, opening_degree(open_kind[o as usize], n as usize))?;
                 len = 6;
@@ -1206,8 +1213,8 @@ fn validate(air: &Air) -> R<Info> {
                 if col + m > air.n_cols || o >= air.n_open {
                     return Err(idx_err(&ck, format!("instruction {idx} (LDCOLS) reads columns below n_cols = {} at an opening below n_open = {}", air.n_cols, air.n_open), format!("instruction {idx} (LDCOLS) reads columns {col}..{} at opening {o}; the circuit has {} columns and {} openings", col + m, air.n_cols, air.n_open)));
                 }
-                if air.masked && col + m > air.n_cols - 3 {
-                    return Err(ck.err(Error::Masking, "masking-reserved-col", format!("instruction {idx} (LDCOLS) does not read the last three reserved masking columns"), format!("instruction {idx} (LDCOLS) reads columns {col}..{}, which enter the reserved masking columns (n_cols = {})", col + m, air.n_cols)));
+                if (air.masked && col + m > air.n_cols - 3) || (air.declared() && col + m > air.mask_col) {
+                    return Err(ck.err(Error::Masking, "masking-reserved-col", format!("instruction {idx} (LDCOLS) does not read a reserved masking column"), format!("instruction {idx} (LDCOLS) reads columns {col}..{}, which enter a reserved masking column (n_cols = {})", col + m, air.n_cols)));
                 }
                 ck.write_block(d, m as usize, opening_degree(open_kind[o as usize], n as usize))?;
                 len = 8;
@@ -1467,7 +1474,7 @@ fn validate(air: &Air) -> R<Info> {
         }
         let c = cdeg[j] as u32 + 1;
         let s = sdeg[j] as u32;
-        let m = c.max(s) + (air.masked && j == 0) as u32;
+        let m = c.max(s) + (air.masked && j < (n - air.alignment().trailing_zeros()) as usize) as u32;
         if m > degree {
             degree = m;
             arg = (j, s > c);
@@ -1479,7 +1486,7 @@ fn validate(air: &Air) -> R<Info> {
             .off(pr + 7, "protocol.sumcheck_degree")
             .val(format!("at least {degree}"), air.sumcheck_degree.to_string())
             .sug(format!("set sumcheck_degree to {degree} (each round then sends {degree} coefficients), or lower the degree of the constraint that reaches it"));
-        let mask_extra = (air.masked && j == 0) as u32;
+        let mask_extra = (air.masked && j < (n - air.alignment().trailing_zeros()) as usize) as u32;
         let who = if is_sum {
             sum_degs.iter().find(|(_, _, dg)| dg[j] as u32 + mask_extra == degree).map(|&(k, ins, _)| (format!("sum term {k}"), ins, None))
         } else {
@@ -1525,8 +1532,8 @@ fn validate(air: &Air) -> R<Info> {
     for (ti, tv) in tables.iter().enumerate() {
         for (ei, e) in aspis_stark_air::air::table_entries(b, tv).into_iter().enumerate() {
             let row = ((e.block as usize) << tv.nl) | e.lo as usize;
-            if air.masked && row >= air.active_rows() {
-                return Err(df(Error::Masking, "masking-table-row", format!("table {ti} entry {ei} row {row} lies in active_rows = {}", air.active_rows()), format!("masked table {ti} entry {ei} addresses row {row} >= active_rows = {}", air.active_rows())).off(air.table_at[ti], &format!("logup_tables[{ti}]")).with(|f| {
+            if air.masked && !air.is_active(row as u32) {
+                return Err(df(Error::Masking, "masking-table-row", format!("table {ti} entry {ei} row {row} lies in the active set"), format!("masked table {ti} entry {ei} addresses inactive row {row}")).off(air.table_at[ti], &format!("logup_tables[{ti}]")).with(|f| {
                     f.location.table = Some(ti);
                     f.location.entry = Some(ei);
                 }));
@@ -1552,6 +1559,20 @@ fn validate(air: &Air) -> R<Info> {
     }
     if saturated {
         return Err(df(Error::DegreeSaturated, "degree-saturated", "static per-coordinate degree stays below 255", "a constraint or sum term reached degree 255 where static u8 degree arithmetic saturates").off(pg, "program"));
+    }
+    if aspis_stark_air::register::scope_domains(air).is_err() {
+        let pr = air.sec_start[SEC_PROTOCOL];
+        return Err(df(
+            Error::ScopeDomains,
+            "scope-domains",
+            "seed and opening domains avoid short requests, framed absorption lengths, Merkle node prefixes, and each other",
+            format!(
+                "transcript domains (seed_len = {}, opening_len = {}) violate S12 domain separation",
+                air.seed_len, air.opening_len
+            ),
+        )
+        .off(pr, "protocol.domains")
+        .sug("choose distinct seed_domain (1..=160 B) and opening_domain (5..=255 B) that avoid framed lengths and Merkle node tags"));
     }
     Ok(Info { n_emit, n_sum, degree, cu: cu_total })
 }
@@ -1800,6 +1821,13 @@ fn scope_lanes(air: &Air) -> R<()> {
             } else {
                 "the program does not end with the exact seven-instruction LogUp helper tail (LDCH mu; SQR; SUB; FMA; FMA; MUL; EMITSUM) or mutates act/h1/h2 after LOGUP"
             },
+        )
+        .off(air.code_at, "program")),
+        Err(Error::ScopeHelperAlias) => Err(df(
+            Error::ScopeHelperAlias,
+            "scope-helper-alias",
+            "the two LOGUP helper operands h1 and h2 are loaded at an identity opening from two distinct helper columns",
+            "the two LOGUP helper operands h1 and h2 alias the same helper column or were not loaded at an identity opening from distinct C2 helper columns",
         )
         .off(air.code_at, "program")),
         Err(Error::ScopeSelectors) => Err(df(

@@ -156,7 +156,7 @@ pub fn claim(config: ClaimConfig) -> Result<Claim, CompileError> {
         1 + nf_blocks + leaf_blocks + config.depth
     };
     let r = if config.masked {
-        active_rows((16 * total_blocks).max(512))
+        active_rows((16 * total_blocks).max(128))
     } else {
         rows(16 * total_blocks)
     };

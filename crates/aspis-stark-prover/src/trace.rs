@@ -34,6 +34,88 @@ pub enum TraceError {
     TooLarge,
 }
 
+fn rd_u32_le(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+fn encode_u32_col(col: &[u32], out: &mut Vec<u8>) {
+    let mut i = 0usize;
+    while i < col.len() {
+        out.extend_from_slice(&col[i].to_le_bytes());
+        i += 1;
+    }
+}
+
+fn encode_f_col(col: &[F], out: &mut Vec<u8>) {
+    let mut i = 0usize;
+    while i < col.len() {
+        let v = col[i].0;
+        out.extend_from_slice(&v[0].to_le_bytes());
+        out.extend_from_slice(&v[1].to_le_bytes());
+        out.extend_from_slice(&v[2].to_le_bytes());
+        out.extend_from_slice(&v[3].to_le_bytes());
+        out.extend_from_slice(&v[4].to_le_bytes());
+        i += 1;
+    }
+}
+
+fn magic_matches(b: &[u8]) -> bool {
+    b[0] == MAGIC[0]
+        && b[1] == MAGIC[1]
+        && b[2] == MAGIC[2]
+        && b[3] == MAGIC[3]
+        && b[4] == MAGIC[4]
+        && b[5] == MAGIC[5]
+        && b[6] == MAGIC[6]
+        && b[7] == MAGIC[7]
+}
+
+fn decode_u32_col(b: &[u8], at: &mut usize, rows: usize) -> Result<Vec<u32>, TraceError> {
+    let mut col = Vec::with_capacity(rows);
+    let mut ok = true;
+    let mut r = 0usize;
+    while r < rows && ok {
+        let v = rd_u32_le(b, *at);
+        *at += 4;
+        if v < P {
+            col.push(v);
+        } else {
+            ok = false;
+        }
+        r += 1;
+    }
+    if ok {
+        Ok(col)
+    } else {
+        Err(TraceError::NonCanonical)
+    }
+}
+
+fn decode_f_col(b: &[u8], at: &mut usize, rows: usize) -> Result<Vec<F>, TraceError> {
+    let mut col = Vec::with_capacity(rows);
+    let mut ok = true;
+    let mut r = 0usize;
+    while r < rows && ok {
+        let v0 = rd_u32_le(b, *at);
+        let v1 = rd_u32_le(b, *at + 4);
+        let v2 = rd_u32_le(b, *at + 8);
+        let v3 = rd_u32_le(b, *at + 12);
+        let v4 = rd_u32_le(b, *at + 16);
+        *at += 20;
+        if v0 < P && v1 < P && v2 < P && v3 < P && v4 < P {
+            col.push(F([v0, v1, v2, v3, v4]));
+        } else {
+            ok = false;
+        }
+        r += 1;
+    }
+    if ok {
+        Ok(col)
+    } else {
+        Err(TraceError::NonCanonical)
+    }
+}
+
 impl TraceFile {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -41,27 +123,26 @@ impl TraceFile {
         out.extend_from_slice(&self.log_rows.to_le_bytes());
         out.extend_from_slice(&(self.base.len() as u32).to_le_bytes());
         out.extend_from_slice(&(self.c1_ext.len() as u32).to_le_bytes());
-        for c in &self.base {
-            for v in c {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
+        let mut i = 0usize;
+        while i < self.base.len() {
+            encode_u32_col(&self.base[i], &mut out);
+            i += 1;
         }
-        for c in &self.c1_ext {
-            for v in c {
-                for l in v.0 {
-                    out.extend_from_slice(&l.to_le_bytes());
-                }
-            }
+        let mut j = 0usize;
+        while j < self.c1_ext.len() {
+            encode_f_col(&self.c1_ext[j], &mut out);
+            j += 1;
         }
         out
     }
 
     pub fn decode(b: &[u8]) -> Result<TraceFile, TraceError> {
-        if b.len() < 20 || &b[..8] != MAGIC {
+        if b.len() < 20 || !magic_matches(b) {
             return Err(TraceError::Magic);
         }
-        let u = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        let (log_rows, n_base, n_c1) = (u(8), u(12) as usize, u(16) as usize);
+        let log_rows = rd_u32_le(b, 8);
+        let n_base = rd_u32_le(b, 12) as usize;
+        let n_c1 = rd_u32_le(b, 16) as usize;
         if log_rows > 24 || n_base > 255 || n_c1 > 255 {
             return Err(TraceError::TooLarge);
         }
@@ -69,29 +150,33 @@ impl TraceFile {
         if b.len() != 20 + 4 * rows * (n_base + 5 * n_c1) {
             return Err(TraceError::Length);
         }
-        let mut at = 20;
-        let mut next = || {
-            let v = u(at);
-            at += 4;
-            if v < P {
-                Ok(v)
-            } else {
-                Err(TraceError::NonCanonical)
+        let mut at = 20usize;
+        let mut base = Vec::with_capacity(n_base);
+        let mut err: Option<TraceError> = None;
+        let mut i = 0usize;
+        while i < n_base && err.is_none() {
+            match decode_u32_col(b, &mut at, rows) {
+                Ok(c) => base.push(c),
+                Err(e) => err = Some(e),
             }
-        };
-        let mut base = vec![vec![0u32; rows]; n_base];
-        for c in base.iter_mut() {
-            for v in c.iter_mut() {
-                *v = next()?;
-            }
+            i += 1;
         }
-        let mut c1_ext = vec![vec![F::ZERO; rows]; n_c1];
-        for c in c1_ext.iter_mut() {
-            for v in c.iter_mut() {
-                *v = F([next()?, next()?, next()?, next()?, next()?]);
-            }
+        if let Some(e) = err {
+            return Err(e);
         }
-        Ok(TraceFile { log_rows, base, c1_ext })
+        let mut c1_ext = Vec::with_capacity(n_c1);
+        let mut j = 0usize;
+        while j < n_c1 && err.is_none() {
+            match decode_f_col(b, &mut at, rows) {
+                Ok(c) => c1_ext.push(c),
+                Err(e) => err = Some(e),
+            }
+            j += 1;
+        }
+        match err {
+            Some(e) => Err(e),
+            None => Ok(TraceFile { log_rows, base, c1_ext }),
+        }
     }
 }
 
@@ -101,7 +186,11 @@ mod tests {
 
     #[test]
     fn round_trip_and_rejections() {
-        let t = TraceFile { log_rows: 2, base: vec![vec![1, 2, 3, 4]], c1_ext: vec![vec![F([5, 6, 7, 8, 9]); 4]] };
+        let t = TraceFile {
+            log_rows: 2,
+            base: vec![vec![1, 2, 3, 4]],
+            c1_ext: vec![vec![F([5, 6, 7, 8, 9]); 4]],
+        };
         let b = t.encode();
         assert_eq!(TraceFile::decode(&b), Ok(t));
         assert_eq!(TraceFile::decode(&b[..b.len() - 1]), Err(TraceError::Length));

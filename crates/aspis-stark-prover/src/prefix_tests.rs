@@ -73,6 +73,7 @@ fn fixed_tape_joint_ranks_and_negative_control() {
     let a = aspis_stark_air::view(&bytes).unwrap();
     let cfg = config_from_air(&a, Sha256.digest(&[&bytes]));
     let mut mask = Mask {
+        free: (0..256).map(|r| r >= 129).collect(),
         rows: 256,
         width: 11,
         coefficients: vec![F::ZERO; 88],
@@ -89,9 +90,9 @@ fn fixed_tape_joint_ranks_and_negative_control() {
         queries: &c.queries,
     };
     assert!(mask.guard(&input).unwrap());
-    let good = ranks(&input, &mw, 129);
+    let good = ranks(&input, &mw, &mask.free);
     assert_eq!((good.base, good.spare), (41, 20));
-    let none = ranks(&input, &mw, 256);
+    let none = ranks(&input, &mw, &[false; 256]);
     assert_eq!(none.base, 0);
     assert!(none.base < none.base_required);
     // With no noise even the first claim distinguishes a one-bit change.
@@ -299,4 +300,80 @@ fn prefix_abort_is_terminal() {
         assert_eq!(result, Err(ProveError::Guard));
         assert_eq!(attempts, 1);
     }
+}
+
+/// Replay the guard on pseudorandom challenge tapes, without building
+/// commitments. Input directories come from the signed sparse matrix.
+#[test]
+#[ignore]
+fn sampled_guard() {
+    use aspis_stark::{field::QuinticCirclePoint, transcript::{sample_ood, Transcript}};
+    use std::{fs, path::PathBuf};
+    assert!(!cfg!(debug_assertions));
+    let dir = PathBuf::from(std::env::var("STARK_INPUTS").unwrap());
+    let mut files = fs::read_dir(dir).unwrap().map(|p| p.unwrap().path()).collect::<Vec<_>>();
+    files.sort();
+    assert!(!files.is_empty());
+    for path in files {
+        let bytes = fs::read(path.join("air.bin")).unwrap();
+        aspis_stark_air::register(&bytes).unwrap();
+        let a = aspis_stark_air::view(&bytes).unwrap();
+        assert!(a.masked);
+        let id = Sha256.digest(&[&bytes]);
+        let cfg = config_from_air(&a, id);
+        let rows = 1usize << cfg.log_rows;
+        let width = cfg.sumcheck_degree + 1;
+        let mask = Mask {
+            free: padding(&a, rows),
+            rows,
+            width,
+            coefficients: vec![F::ZERO; width * cfg.log_rows as usize],
+        };
+        let mut passed = 0;
+        let mut sampled = 0;
+        for i in 0..2000u32 {
+            let seed = Sha256.digest(&[b"sparse tapes v1", &id, &i.to_le_bytes()]);
+            let mut t = Transcript::resume(Sha256, seed);
+            let alpha = (0..cfg.log_rows).map(|j| t.scalar_f(j as u8, &[], false)).collect::<Vec<_>>();
+            let mut ood = vec![QuinticCirclePoint { x:F::ZERO, y:F::ZERO }; cfg.ood_points];
+            let Some(state) = sample_ood(&cfg, t.state, 24, &[], Sha256, &mut ood) else { continue; };
+            t = Transcript::resume(Sha256, state);
+            let g = t.sample_affine_g(25, &[], cfg.cols()).unwrap();
+            let Ok(queries) = t.queries(&cfg, 26, &[]) else { continue; };
+            sampled += 1;
+            let input = GuardInput {
+                cfg:&cfg, alpha:&alpha, ood:&ood, g:&g, queries:&queries,
+                weights:&[], fold:[G::ZERO; 2],
+            };
+            passed += mask.guard(&input).unwrap() as usize;
+        }
+        eprintln!("GUARD {:?} free={} sampled={} pass={}", path.file_name().unwrap(),
+            mask.free.iter().filter(|v| **v).count(), sampled, passed);
+    }
+}
+
+#[test]
+fn runs_can_leave_the_mask_observation_fixed() {
+    let mut d = masked_fib(8, 15, 18);
+    d.active = vec![(128, 255)];
+    d.protocol.sumcheck_degree = 11;
+    let bytes = encode(&d);
+    aspis_stark_air::register(&bytes).unwrap();
+    let a = aspis_stark_air::view(&bytes).unwrap();
+    let free = padding(&a, 256);
+    assert_eq!(free.iter().filter(|&&b| b).count(), 128);
+    // All 96 selected coefficient positions are occupied, including
+    // row 255 reserved for the last successor. Guard failure is certain.
+    assert!(free[160..].iter().all(|&b| !b));
+    let public = pub_bytes(&[0, 0, 0]);
+    let result = prove_air(
+        &bytes,
+        &[&public],
+        &vec![vec![0; 256]; 2],
+        &[],
+        &AirRandomness::Seed([43; 32]),
+        false,
+        Sha256,
+    );
+    assert!(matches!(result, Err(AirProveError::Prove(ProveError::Guard))));
 }

@@ -1,0 +1,35 @@
+Lean and Rust test source 07f51be148fce64744047d423e18886a97bd2446
+Verifier and AIR crates a820e9524732505d35fc0cbb616f0680101ef48a
+SHA-256
+46eeff3f1aa98fae3eec0d6ac28995e041f7f5e3a2c8a453ff54182b060bb873  Stream.lean
+86e273280c0af568d5a881d4d1be67440c8b036946aa71dee0b1226a634477cd  stream.rs
+1c386467c2b5096496652074dffb083c70db93e5f9b1784d5a6c9cb599bb5e64  Bytecode/vectors/payment.v1
+b87c089acef7d705451c9f1ce277fcbf8742c351832ccaddc7b7d9d436fe2e08  Bytecode/vectors/payment.v2
+
+Sequential BUILD_HOST scopes, GNU time per command, MemAvailable before launch in KiB
+systemd-run --user --scope -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=0
+
+target                          exit   wall_s   peak_KiB   swaps   MemAvailable
+Stream.lean first draft            1     0.22     477348       0       55646148
+Stream.lean                        0     0.26     490232       0       55606684
+aspis-stark-air test stream        0     6.82     168224       0       55596412
+
+Fresh Lake package starkfs, Lean 4.36.0-rc2, import Init
+timeout 900 lake env lean -j1 -M7000 -DElab.async=false -o Stream.olean Stream.lean
+First draft used a tactic unavailable in Init and rewrote the state subtype index.
+The final source uses Nat.le_of_not_lt and destructures the subtype before rewriting.
+'StarkGen.FiatShamir.Stream.same_request' depends on axioms: [propext]
+'StarkGen.FiatShamir.Stream.exclusive_iff' depends on axioms: [propext, Quot.sound]
+'StarkGen.FiatShamir.Stream.no_payment_rule' depends on axioms: [propext, Quot.sound]
+'StarkGen.FiatShamir.Stream.split_request' does not depend on any axioms
+'StarkGen.FiatShamir.Stream.equal_requires_equal_outputs' depends on axioms: [propext, Quot.sound]
+
+Rust export with original package manifests and workspace lockfile as input.
+Workspace members aspis-stark and aspis-stark-air, resolver 2, release opt-level 3,
+overflow checks enabled. solmath-fields 0.1.0, sha2 0.10.9.
+Copy stream.rs to crates/aspis-stark-air/tests/ and the two frozen vectors to
+crates/aspis-stark-air/ in the export.
+timeout 900 cargo +1.94.1 test --offline --release -j1 --manifest-path aspis-stark-workspace/Cargo.toml -p aspis-stark-air --test stream -- --test-threads=1 --nocapture
+payment_v1  9260 bytes, registered, rows 27 and 30, common suffixes [1,1,0] and [1,2,0], distinct states
+payment_v2  8967 bytes, registered, rows 27 and 30, common suffixes [1,1,0] and [1,2,0], distinct states
+2 passed, 0 failed. Cargo compilation 6.81 s. Tests 0.00 s.

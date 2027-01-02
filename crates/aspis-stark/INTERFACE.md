@@ -2,6 +2,10 @@
 
 Changes (newest first):
 
+- 2027-01-01 v5:
+  - `Config::validate` bounds `sumcheck_degree <= MAX_SUMCHECK_DEGREE` (`255`) and `slot_nodes[i] <= MAX_SLOT_NODES` (`65,535`) and uses checked arithmetic for `log_rows + log_blowup`, `cols()`, `semantic_rows()`, and `query_blocks * 8`.
+  - `Layout::try_new(cfg) -> Option<Layout>` added with checked offset arithmetic; `verify_inner` and `verify_explained` use `Layout::try_new` (returning `Error::Config` on overflow instead of panicking).
+  - `ok128` (`least_threshold`, `derive`, `wf`, `upper_le_pow2`) uses checked `u32`/`u128` arithmetic and returns `None`/`false` on overflow inside `derive`'s documented domain.
 - 2027-01-01 v4:
   - Batching exponents are the same with and without ZK: boundary `kappa^0`, claim set `p` `kappa^(1+p)`, OOD point `k` `kappa^(1+claim_sets+k)` (`batch_claim` and `at_table_g` now agree; before, `zk = None` proofs failed with `Relation`).
   - `log_rows + log_blowup <= 28` (was 23), `log_rows <= 20`.

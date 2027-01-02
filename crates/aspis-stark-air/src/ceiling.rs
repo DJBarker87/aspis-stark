@@ -11,7 +11,7 @@
 //! `query_draws` draws.
 
 use crate::air::{public_buffer_len, Air};
-use aspis_stark::Config;
+use aspis_stark::{Config, ConfigMeta};
 
 /// Maximum `VERIFY` ceiling accepted at registration (`1,400,000 - CALLER_ALLOWANCE`).
 pub const MAX_VERIFY_CEILING: u64 = 1_390_000;
@@ -54,20 +54,19 @@ pub const PER_DRAW: u64 = 150;
 /// Per byte of public input (hashed twice, copied once).
 pub const PER_PUBLIC_BYTE: u64 = 2;
 
-/// The `VERIFY` ceiling of a registered description with verifier configuration
-/// `cfg`, interpreter ceiling `interp` (including `mask_cost` when masked),
-/// description length `desc_len` and public input length `public_len`.
-pub fn verify_ceiling(cfg: &Config, interp: u64, desc_len: usize, public_len: usize) -> u64 {
+/// Borrow-free variant of [`verify_ceiling`] taking [`ConfigMeta`].
+pub fn verify_ceiling_meta(cfg: &ConfigMeta, interp: u64, desc_len: usize, public_len: usize) -> u64 {
     let n = cfg.log_rows as u64;
     let q = cfg.queries as u64;
     let cols = cfg.cols() as u64;
     let sets = (cfg.claim_sets() + cfg.ood_points) as u64;
     let lanes = cfg.base_cols as u64 + 5 * (cfg.c1_ext_cols + cfg.c2_ext_cols) as u64;
     let nodes = (cfg.slot_nodes[0] + cfg.slot_nodes[1] + cfg.slot_nodes[2]) as u64;
-    // Leaf bytes per query: C1 (4 points of 4 bytes per base column and 20 per C1
-    // column), C2 (4 points of 20 bytes per column), folded (4 G = 160 bytes), salts.
     let leaf = 4 * (4 * cfg.base_cols as u64 + 20 * cfg.c1_ext_cols as u64) + 80 * cfg.c2_ext_cols as u64 + 160 + 96;
-    let proof = aspis_stark::layout::Layout::new(cfg).proof_bytes as u64;
+    let proof = match aspis_stark::layout::Layout::try_new_meta(cfg) {
+        Some(l) => l.proof_bytes as u64,
+        None => 0,
+    };
     let rows = cfg.num_challenges() as u64 + n + 1;
     FIXED
         + interp
@@ -91,9 +90,28 @@ pub fn verify_ceiling(cfg: &Config, interp: u64, desc_len: usize, public_len: us
         + desc_len as u64 / 4
 }
 
+/// The `VERIFY` ceiling of a registered description with verifier configuration
+/// `cfg`, interpreter ceiling `interp` (including `mask_cost` when masked),
+/// description length `desc_len` and public input length `public_len`.
+pub fn verify_ceiling(cfg: &Config, interp: u64, desc_len: usize, public_len: usize) -> u64 {
+    verify_ceiling_meta(&cfg.meta(), interp, desc_len, public_len)
+}
+
 /// Prefix mask weights: two quintic products, one addition and indexing per
 /// coefficient. The interpreter ceiling separately charges the active gate.
 pub fn mask_cost(air: &Air) -> u64 {
+    if air.declared() {
+        let bytes = air.declaration();
+        let n = air.log_rows as u64;
+        let width = air.sumcheck_degree as u64 + 1;
+        let boundary = 150 * ((1u64 << (n - 4)) + 16 * bytes[1] as u64);
+        let powers = if bytes[0] == 0 {
+            n * (3_000 + 350 * (width / 2))
+        } else {
+            650 * n * width
+        };
+        return 5_000 + boundary + powers;
+    }
     if !air.masked {
         return 0;
     }

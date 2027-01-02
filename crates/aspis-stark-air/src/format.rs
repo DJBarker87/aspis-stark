@@ -15,7 +15,21 @@ pub const FLAG_PREFIX: u16 = 1;
 pub const FLAG_LANES: u16 = 2;
 /// LogUp tables are run-encoded (section 3.8.1).
 pub const FLAG_RUNS: u16 = 4;
-pub const FLAGS_ALL: u16 = FLAG_PREFIX | FLAG_LANES | FLAG_RUNS;
+/// Explicit end of the active interval, after tau.
+pub const FLAG_INTERVAL: u16 = 8;
+/// Sorted disjoint active intervals, independent of LogUp compression.
+pub const FLAG_ACTIVE_RUNS: u16 = 16;
+/// Author-supplied mask and boundary, independent of the prefix gate.
+pub const FLAG_DECLARED: u16 = 32;
+pub const MAX_ACTIVE_RUNS: usize = 8;
+pub const FLAGS_ALL: u16 = FLAG_DECLARED | FLAG_PREFIX | FLAG_LANES | FLAG_RUNS | FLAG_INTERVAL | FLAG_ACTIVE_RUNS;
+pub fn valid_v2_flags(flags: u16) -> bool {
+    let layout = flags & (FLAG_INTERVAL | FLAG_ACTIVE_RUNS);
+    flags != 0 && flags & !FLAGS_ALL == 0
+        && (flags & FLAG_DECLARED == 0 || flags & FLAG_PREFIX == 0)
+        && (layout == 0 || (flags & FLAG_PREFIX != 0 && layout != (FLAG_INTERVAL | FLAG_ACTIVE_RUNS)))
+}
+
 pub const HEADER_BYTES: usize = 16;
 pub const DIRECTORY_BYTES: usize = 32;
 pub const PREFIX_BYTES: usize = HEADER_BYTES + DIRECTORY_BYTES;
@@ -56,6 +70,9 @@ pub const MAX_DOMAIN_BYTES: u32 = 255;
 pub const MAX_SEED_DOMAIN_BYTES: u32 = 160;
 
 pub const MAX_PUB: u32 = 4096;
+/// Maximum byte length of a circuit's public-input buffer accepted at registration:
+/// Solana's 10,240-byte CPI instruction-data limit minus the 1-byte `VERIFY` tag.
+pub const MAX_PUBLIC_INPUT_BYTES: usize = 10_240 - 1;
 pub const PUB_BASE: u8 = 0;
 pub const PUB_BIT: u8 = 1;
 pub const PUB_EXT: u8 = 2;

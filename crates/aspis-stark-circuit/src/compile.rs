@@ -127,7 +127,10 @@ impl std::fmt::Display for CompileError {
 }
 
 /// The shape-dependent part of a description before the protocol parameters are chosen.
+#[derive(Clone)]
 pub(crate) struct Shape {
+    /// None for a fixed run list, Some(w) to optimise the interval endpoint.
+    pub alignment: Option<u32>,
     pub desc: Desc,
     pub degree: u32,
     pub ceiling: u64,
@@ -149,7 +152,11 @@ fn protocol(n: u8, b: u8, q: u8, ood: u8, degree: u8, mask: u16) -> Protocol {
         zk: Some(mask),
         zc: 5,
         theta: 4,
-        slot_nodes: [multiproof_nodes(q as u32, d1), multiproof_nodes(q as u32, d1), multiproof_nodes(q as u32, d2)],
+        slot_nodes: [
+            multiproof_nodes(q as u32, d1),
+            multiproof_nodes(q as u32, d1),
+            folded_multiproof_nodes(q as u32, d2),
+        ],
         fold_log_arity: [2, 2],
         magic: *b"ASPISCKT",
         variant: 1,
@@ -173,6 +180,49 @@ pub fn multiproof_nodes(q: u32, d: u32) -> u16 {
     s.clamp(1, u16::MAX as i64) as u16
 }
 
+/// Largest number of sibling nodes a multiproof of `q` leaves in the folded
+/// commitment tree can need: `commit_folded` builds a depth `d2 + 2` (`n + b - 2`)
+/// tree whose active leaves lie in the leftmost quarter `0..2^d2`, adding 2
+/// right-subtree siblings above the depth-`d2` quarter subtree.
+pub fn folded_multiproof_nodes(q: u32, d2: u32) -> u16 {
+    multiproof_nodes(q, d2).saturating_add(2)
+}
+
+enum CompileMode<'a> {
+    Default,
+    Prefix,
+    Runs(&'a [(u32, u32)]),
+}
+
+/// With identity tau the selected mask coefficients occupy `[N - n(d+1), N)`.
+/// The mask observation alone needs at least five independent base directions
+/// there, counting all constant (power 0) entries as a single direction.
+fn has_enough_mask_weights(n: u8, degree: u32, extra: u32, runs: &[(u32, u32)]) -> bool {
+    let width = degree + 1;
+    let end = 1u32 << n;
+    let Some(start) = end.checked_sub(n as u32 * width) else {
+        return false;
+    };
+    let mut constant = false;
+    let mut directions = 0u32;
+    for r in start..end {
+        if runs.iter().any(|&(a, b)| a <= r && r < b + extra) {
+            continue;
+        }
+        if (r - start) % width == 0 {
+            if constant {
+                continue;
+            }
+            constant = true;
+        }
+        directions += 1;
+        if directions == 5 {
+            return true;
+        }
+    }
+    false
+}
+
 impl Circuit {
     /// Compile with automatic parameters.
     pub fn compile(&self) -> Result<Compiled, CompileError> {
@@ -181,8 +231,203 @@ impl Circuit {
 
     /// Compile with parameters, any of which may be fixed by the caller.
     pub fn compile_with(&self, params: Params) -> Result<Compiled, CompileError> {
-        let shape = self.shape()?;
-        let choice = crate::params::choose(&shape, params)?;
+        let mode = if self.masked && self.mask_layout == crate::MaskLayout::Prefix {
+            CompileMode::Prefix
+        } else {
+            CompileMode::Default
+        };
+        self.search_rows(params, mode)
+    }
+
+    /// Compile a masked circuit explicitly in the legacy half-trace prefix
+    /// layout (`FLAG_PREFIX` only, `A = N/2`, no `FLAG_INTERVAL` suffix).
+    pub fn compile_prefix(&self) -> Result<Compiled, CompileError> {
+        self.compile_prefix_with(Params::auto())
+    }
+
+    /// Compile a masked circuit explicitly in the legacy half-trace prefix
+    /// layout (`A = N/2`) with caller-specified protocol parameters.
+    pub fn compile_prefix_with(&self, params: Params) -> Result<Compiled, CompileError> {
+        if !self.masked {
+            return Err(CompileError::Limit("compile_prefix requires masked(true)".into()));
+        }
+        self.search_rows(params, CompileMode::Prefix)
+    }
+
+    /// A conservative cover of all logical rows with constraints or copy
+    /// endpoints. A selector depending on a cell or public input may fire.
+    pub fn required_runs(&self) -> Vec<(u32, u32)> {
+        let count = self.rows.count();
+        if count > 65536 { return vec![(0, count as u32)]; }
+        let low = self.lowered();
+        let words = count.div_ceil(64);
+        let mut mask = vec![0u64; words];
+        let mut memo = HashMap::new();
+        let selectors = low.cons.iter().map(|c| c.sel)
+            .chain(low.pos.iter().map(|p| p.0))
+            .chain(low.dots.iter().map(|d| Some(d.local_sel)));
+        for sel in selectors {
+            let Some(i) = sel else { return vec![(0, count as u32)]; };
+            let support = node_support(&low.dag, i, words, &mut memo);
+            for (m, v) in mask.iter_mut().zip(support.bits) { *m |= v; }
+        }
+        let links = self.copies.iter().map(|c| [c.from.row,c.to.row])
+            .chain(self.copy_tuples.iter().map(|c| [c.from_row,c.to_row]));
+        for r in links.flatten() { mask[r/64] |= 1 << (r%64); }
+        let mut runs = vec![];
+        let mut start = None;
+        for r in 0..=count {
+            if r < count && mask[r/64] & (1 << (r%64)) != 0 {
+                start.get_or_insert(r as u32);
+            } else if let Some(a) = start.take() {
+                runs.push((a,r as u32));
+            }
+        }
+        runs
+    }
+
+    /// Compile a masked circuit with explicit active runs. Gaps must
+    /// exclude only rows proved unused by the selector analysis.
+    pub fn compile_active_runs(&self, runs: &[(u32,u32)]) -> Result<Compiled,CompileError> {
+        self.compile_active_runs_with(runs, Params::auto())
+    }
+
+    /// Compile a masked circuit with explicit active runs and protocol parameters.
+    pub fn compile_active_runs_with(&self, runs: &[(u32, u32)], params: Params) -> Result<Compiled, CompileError> {
+        if !self.masked || runs.is_empty() || runs.len() > aspis_stark_air::format::MAX_ACTIVE_RUNS
+            || runs.iter().any(|&(a,b)| a >= b || b >= 1 << 20)
+            || runs.windows(2).any(|p| p[0].1 >= p[1].0) {
+            return Err(CompileError::Limit("expected ordered, separated active runs on a masked circuit".into()));
+        }
+        for (l,h) in self.required_runs() {
+            if !runs.iter().any(|&(a,b)| a <= l && h <= b) {
+                return Err(CompileError::Rejected(format!("active runs omit a required row in [{l},{h})")));
+            }
+        }
+        self.search_rows(params, CompileMode::Runs(runs))
+    }
+
+    fn search_rows(&self, params: Params, mode: CompileMode<'_>) -> Result<Compiled, CompileError> {
+        let mut n = match mode {
+            CompileMode::Prefix => {
+                let mut log = 8u8;
+                while (1usize << (log - 1)) < self.rows.count() {
+                    log += 2;
+                    if log > 20 {
+                        return Err(CompileError::Limit("masked prefix circuit exceeds 2^19 active rows (2^20 total rows)".into()));
+                    }
+                }
+                log
+            }
+            CompileMode::Runs(runs) => {
+                let need = self.rows.count().max(runs.last().unwrap().1 as usize + 1);
+                crate::rows(need).log
+            }
+            CompileMode::Default => self.trace_rows().log,
+        };
+        loop {
+            let result = self.compile_at(params, n, &mode);
+            if self.masked && n < 20 && matches!(result, Err(CompileError::NoSecureConfig(_))) {
+                n += 2;
+                continue;
+            }
+            return result;
+        }
+    }
+
+    fn compile_at(&self, params: Params, n: u8, mode: &CompileMode<'_>) -> Result<Compiled, CompileError> {
+        let prefix = matches!(mode, CompileMode::Prefix);
+        let mut shape = self.shape_with(n, prefix)?;
+        let choice = match *mode {
+            CompileMode::Prefix => {
+                shape.desc.active = vec![];
+                shape.alignment = None;
+                loop {
+                    shape.desc.protocol.sumcheck_degree = shape.degree as u8;
+                    match aspis_stark_air::validate(&builder::encode(&shape.desc)) {
+                        Ok(info) => { shape.ceiling = info.cu_ceiling; break; }
+                        Err(aspis_stark_air::Error::Degree) if shape.degree < MAX_DEGREE => shape.degree += 1,
+                        Err(aspis_stark_air::Error::Masking) => return Err(CompileError::NoSecureConfig("insufficient prefix padding".into())),
+                        Err(e) => return Err(CompileError::Rejected(format!("prefix masking: {e:?}"))),
+                    }
+                }
+                crate::params::choose(&shape, params)?
+            }
+            CompileMode::Runs(runs) => {
+                shape.desc.active = runs.to_vec();
+                shape.alignment = None;
+                loop {
+                    shape.desc.protocol.sumcheck_degree = shape.degree as u8;
+                    match aspis_stark_air::validate(&builder::encode(&shape.desc)) {
+                        Ok(info) => { shape.ceiling = info.cu_ceiling; break; }
+                        Err(aspis_stark_air::Error::Degree) if shape.degree < MAX_DEGREE => shape.degree += 1,
+                        Err(aspis_stark_air::Error::Masking) => return Err(CompileError::NoSecureConfig("insufficient run padding".into())),
+                        Err(e) => return Err(CompileError::Rejected(format!("active runs: {e:?}"))),
+                    }
+                }
+                let extra = shape.desc.openings.contains(&SUCCESSOR) as u32;
+                if !has_enough_mask_weights(n, shape.degree, extra, runs) {
+                    return Err(CompileError::NoSecureConfig("too few free mask weights".into()));
+                }
+                crate::params::choose(&shape, params)?
+            }
+            CompileMode::Default if self.masked => {
+                // The maximum degree can increase by only one. For each of the
+                // two budgets, feasible endpoints are multiples of a power of two.
+                let extra = shape.desc.openings.contains(&SUCCESSOR) as u32;
+                let mut best = None;
+                let mut best_key = None;
+                for degree in shape.degree..=(shape.degree + 1).min(MAX_DEGREE) {
+                    let mut candidate = shape.clone();
+                    candidate.degree = degree;
+                    candidate.desc.protocol.sumcheck_degree = degree as u8;
+                    for t in 0..n {
+                        let w = 1u32 << t;
+                        let lo = (self.rows.count() as u32).div_ceil(w) * w;
+                        if lo >= 1 << n { break; }
+                        candidate.desc.active = vec![(0, lo)];
+                        let info = match aspis_stark_air::validate(&builder::encode(&candidate.desc)) {
+                            Ok(i) => i,
+                            Err(aspis_stark_air::Error::Degree) => continue,
+                            Err(aspis_stark_air::Error::Masking) => break,
+                            Err(e) => return Err(CompileError::Rejected(format!("active interval: {e:?}"))),
+                        };
+                        // Test exact alignment as lo may have additional zero bits.
+                        if lo.trailing_zeros() > t as u32 {
+                            let mut probe = candidate.desc.clone();
+                            probe.active[0].1 += w;
+                            if aspis_stark_air::validate(&builder::encode(&probe)).is_err() { continue; }
+                        }
+                        candidate.alignment = Some(w);
+                        candidate.ceiling = info.cu_ceiling;
+                        match crate::params::choose(&candidate, params) {
+                            Ok(ch) => {
+                                let a = crate::params::capacity(&candidate, ch.queries, ch.ood_points).unwrap();
+                                if !has_enough_mask_weights(n, degree, extra, &[(0, a)]) {
+                                    continue;
+                                }
+                                candidate.desc.active[0].1 = a;
+                                let cost = crate::params::cost(&candidate, ch.log_blowup, ch.queries, ch.ood_points);
+                                let key = (cost.0 > crate::ceiling::MAX_VERIFY_CEILING, u32::MAX - a, cost);
+                                if best_key.is_none_or(|old| key < old) {
+                                    best_key = Some(key);
+                                    best = Some((candidate, ch));
+                                }
+                            }
+                            Err(CompileError::NoSecureConfig(_)) => (),
+                            Err(e) => return Err(e),
+                        }
+                        break;
+                    }
+                }
+                let (selected, ch) = best.ok_or_else(|| CompileError::NoSecureConfig(
+                    format!("no masked configuration fits the degree and padding requirements at 2^{n} rows")
+                ))?;
+                shape = selected;
+                ch
+            }
+            CompileMode::Default => crate::params::choose(&shape, params)?,
+        };
         let mut desc = shape.desc.clone();
         desc.protocol = protocol(desc.log_rows, choice.log_blowup, choice.queries, choice.ood_points, choice.sumcheck_degree, desc.protocol.zk.unwrap());
         desc.fill_counts();
@@ -198,18 +443,17 @@ impl Circuit {
 
     /// Build the description with placeholder protocol parameters and let
     /// the validator compute its degree bound and CU ceiling.
-    pub(crate) fn shape(&self) -> Result<Shape, CompileError> {
+    fn shape_with(&self, n: u8, prefix: bool) -> Result<Shape, CompileError> {
         let active_n = self.rows.log;
-        if !self.masked && active_n % 2 != 0 {
+        if !self.masked && (active_n % 2 != 0 || active_n < 8 || self.rows.count() != 1 << active_n) {
             return Err(CompileError::Limit(format!(
-                "unmasked circuit has odd log2(rows) = {active_n}; use rows(...) or enable masked(true)"
+                "unmasked circuit needs an even power of two from 256 rows; use rows(...) or enable masked(true)"
             )));
         }
-        let n = self.trace_rows().log;
         if n > 20 {
-            return Err(CompileError::Limit("masked circuit needs at most 2^19 active rows (2^20 total rows)".into()));
+            return Err(CompileError::Limit("masked circuit exceeds 2^20 total rows".into()));
         }
-        let extra_prefix_gate = self.masked && n == active_n + 2;
+
         let nb = self.columns.len();
         if nb == 0 {
             return Err(CompileError::Limit("a circuit needs at least one column".into()));
@@ -232,8 +476,30 @@ impl Circuit {
 
         // DAG of every constraint, selector and Poseidon2 operand.
         let mut dag = Dag::new_with_active(active_n, n);
-        let active_hi = if extra_prefix_gate { Some(dag.bit_zero(1)) } else { None };
-        let last_active = (1u32 << active_n) - 1;
+        dag.logical_rows = self.rows.count() as u32;
+        let last_active = dag.logical_rows - 1;
+        // Increasing the public capacity must never extend a recurrence.
+        // Restrict the user lanes to the original logical interval; in legacy
+        // prefix mode where logical_rows == N/2 the verifier's own 1 - x[0]
+        // gate already restricts to [0, N/2).
+        let active_hi = if self.masked
+            && self.rows.count() < 1 << n
+            && !(prefix && self.rows.count() == 1usize << (n - 1))
+        {
+            let mut v = dag.c(0);
+            let one = dag.c(1);
+            for i in 0..n {
+                let zero = dag.bit_zero(n - 1 - i);
+                if dag.logical_rows & (1 << i) == 0 {
+                    v = dag.mul(zero, v);
+                } else {
+                    let bit = dag.sub(one, zero);
+                    let rest = dag.mul(bit, v);
+                    v = dag.add(zero, rest);
+                }
+            }
+            Some(v)
+        } else { None };
         let mut lanes_in: Vec<(Option<u32>, u32)> = Vec::new();
         let mut degmemo = HashMap::new();
         for c in &self.constraints {
@@ -257,7 +523,7 @@ impl Circuit {
                 match sel {
                     None => Some(hi),
                     Some(s) => match dag.nodes[s as usize] {
-                        D::Sel(Sel::Row(row)) if row < (1u32 << active_n) => Some(s),
+                        D::Sel(Sel::Row(row)) if row <= last_active => Some(s),
                         D::Sub(a, b) if dag.konst(a) == Some(1) && dag.nodes[b as usize] == D::Sel(Sel::Row(last_active)) => {
                             Some(dag.sub(hi, b))
                         }
@@ -303,7 +569,7 @@ impl Circuit {
             if let Some(hi) = active_hi {
                 let all_active_rows = sels
                     .iter()
-                    .all(|&s| matches!(dag.nodes[s as usize], D::Sel(Sel::Row(r)) if r < (1u32 << active_n)));
+                    .all(|&s| matches!(dag.nodes[s as usize], D::Sel(Sel::Row(r)) if r <= last_active));
                 if !all_active_rows {
                     ls = if dag.konst(ls) == Some(1) { hi } else { dag.mul(hi, ls) };
                 }
@@ -617,6 +883,8 @@ impl Circuit {
             let mut d = Desc {
                 version,
                 masked,
+                declared: None,
+                active: if masked { vec![(0, self.rows.count() as u32)] } else { vec![] },
                 runs,
                 log_rows: n,
                 n_base: nb as u16,
@@ -656,24 +924,13 @@ impl Circuit {
             if !self.masked {
                 return Ok((d0, i0, b0.len()));
             }
-            let deg_est = (i0.degree + 1).clamp(2, MAX_DEGREE);
-            if deg_est > MAX_DEGREE {
-                return Err(CompileError::DegreeTooHigh { degree: deg_est, limit: MAX_DEGREE });
+            let dm = make_desc(true, runs, i0.degree.max(2) as u8, 1, 1);
+            if b0.len() + 4 > 65536 {
+                return Err(CompileError::Limit("no space for the active endpoint".into()));
             }
-            let dm = make_desc(true, runs, deg_est as u8, 1, 1);
-            let bm = builder::encode(&dm);
-            if bm.len() > 65536 {
-                return Err(CompileError::Limit(format!("the description is {} bytes; the format allows 65536", bm.len())));
-            }
-            let im = match aspis_stark_air::validate(&bm) {
-                Ok(i) => i,
-                Err(aspis_stark_air::Error::Ceiling) => {
-                    let c = crate::report::ceiling_of(&bm);
-                    return Err(CompileError::CeilingOverBudget { ceiling: c, limit: crate::report::CU_LIMIT });
-                }
-                Err(e) => return Err(CompileError::Rejected(format!("the compiled masked description failed validation: {e:?}"))),
-            };
-            Ok((dm, im, bm.len()))
+            // Gate cost is the same for either table encoding. The layout
+            // search validates the gated degree and the reserved columns.
+            Ok((dm, i0, b0.len() + 4))
         };
         let (mut desc, mut info, len_v1) = eval_candidate(false)?;
         if has_tables {
@@ -692,7 +949,7 @@ impl Circuit {
             return Err(CompileError::DegreeTooHigh { degree: info.degree, limit: MAX_DEGREE });
         }
         desc.protocol.sumcheck_degree = info.degree.max(2) as u8;
-        Ok(Shape { desc, degree: info.degree.max(2), ceiling: info.cu_ceiling })
+        Ok(Shape { alignment: Some(1), desc, degree: info.degree.max(2), ceiling: info.cu_ceiling })
     }
 
     /// The LogUp copy table and its `LOGUP` instruction.
@@ -1091,3 +1348,5 @@ fn pack_disjoint_chunks(dag: &Dag, log_rows: u8, chunks: Vec<(u32, Vec<u32>)>) -
     }
     lanes.into_iter().map(|(_, list)| list).collect()
 }
+
+mod free_cells;

@@ -45,6 +45,11 @@ structure Nodes (K I₂ : Type) where
 abbrev Sample (cfg : Config) (I₂ : Type) [Fintype I₂] :=
   ↥((univ : Finset (I₂ × Fin 4)).powersetCard cfg.q)
 
+/-- The order records the position of each draw in a fixed enumeration of
+the set. Only the hit test projects away the permutation. -/
+abbrev OrderedSample (cfg : Config) (I₂ : Type) [Fintype I₂] :=
+  Sample cfg I₂ × Equiv.Perm (Fin cfg.q)
+
 theorem sample_nonempty (cfg : Config) {I₂ : Type} [Fintype I₂]
     (h : cfg.q ≤ Fintype.card (I₂ × Fin 4)) : Nonempty (Sample cfg I₂) :=
   Fintype.card_pos_iff.mp (by
@@ -54,6 +59,14 @@ theorem sample_nonempty (cfg : Config) {I₂ : Type} [Fintype I₂]
 variable {E K I₂ : Type} [Field E] [Fintype E] [Field K] [Fintype K] [Fintype I₂]
   (cfg : Config) (m : Finset E) [Nonempty (Outside m)] [Nonempty (Sample cfg I₂)]
   (z : E → K) (x : Nodes K I₂)
+
+theorem ordered_charge (len : Fintype.card (I₂ × Fin 4) = cfg.N₁) (t : Finset (I₂ × Fin 4)) :
+    prob (event fun w : OrderedSample cfg I₂ => t.card ≤ cfg.T₁ - 1 ∧ w.1.val ⊆ t) ≤
+      cfg.rowCost .queries := by
+  have h := sections (Equiv.refl (OrderedSample cfg I₂))
+    (fun _ => event fun s : Sample cfg I₂ => t.card ≤ cfg.T₁ - 1 ∧ s.val ⊆ t)
+    (fun _ => query_charge cfg len t)
+  simpa only [Equiv.refl_apply, occurs] using h
 
 /-- The stage table of the configuration. -/
 def stage : Test → Stage
@@ -72,8 +85,8 @@ def stage : Test → Stage
       fun t w => ¬ lifts x.y cfg.d₁ cfg.T₁ t.channels w ∨ cancel t.discrepancy w⟩
   | .fold₁ => ⟨K, Fold I₂ K cfg.L cfg.dF,
       fun t w => ¬ lifts x.z cfg.d₂ cfg.T₂ t.channels w ∨ cancel t.discrepancy w⟩
-  | .queries => ⟨Sample cfg I₂, Finset (I₂ × Fin 4),
-      fun S w => S.card ≤ cfg.T₁ - 1 ∧ w.val ⊆ S⟩
+  | .queries => ⟨OrderedSample cfg I₂, Finset (I₂ × Fin 4),
+      fun S w => S.card ≤ cfg.T₁ - 1 ∧ w.1.val ⊆ S⟩
   | .residual => ⟨E, Polys K 2 (cfg.q - 1), fun t w => cancel t (z w)⟩
   | .finalBatch => ⟨E, Polys K 1 1, fun t w => cancel t (z w)⟩
   | .finalRounds => ⟨Fin cfg.f → E, Sequence E K cfg.f 1 2, erased z⟩
@@ -102,7 +115,7 @@ theorem local_bound (wf : cfg.WF)
   · exact kappa_charge cfg t z inj wf.a_nonneg ha
   · exact fold₀_charge cfg p₁ len₁ x.y x.iy t wf.b_nonneg hb
   · exact fold₁_charge cfg p₂ len x.z x.iz t wf.b_nonneg hb
-  · exact query_charge cfg len₁ t
+  · exact ordered_charge cfg len₁ t
   · exact residual_charge cfg t z inj wf.a_nonneg ha
   · exact finalBatch_charge cfg t z inj wf.a_nonneg ha
   · exact finalRounds_charge cfg z inj wf.a_nonneg ha t
@@ -188,7 +201,7 @@ def failure : Finset (Tape (stage cfg m z x)) := event fun w : Tape game =>
   (∃ i, lost cfg m z x i (play game p i w) (w i)) ∨
   miss cfg x (play game p .affineBatch w) (play game p .fold₀ w) (play game p .fold₁ w)
     (play game p .queries w) (w .affineBatch) (w .fold₀) (w .fold₁)
-    (Subtype.val (w .queries : Sample cfg I₂))
+    (w .queries : OrderedSample cfg I₂).1.val
 
 theorem accounted (wf : cfg.WF) : failure cfg m z x p ⊆ groups (rowEvent game p) := by
   unfold failure
@@ -220,6 +233,7 @@ theorem transcript (wf : cfg.WF)
       (local_bound cfg m z x wf p₀ p₁ p₂ len ha hb hc inj i)))
 
 #print axioms sample_nonempty
+#print axioms ordered_charge
 #print axioms local_bound
 #print axioms integrate
 #print axioms lost_bad

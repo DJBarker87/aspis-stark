@@ -108,6 +108,8 @@ fn chain_air_uncounted() -> Desc {
     Desc {
         version: 1,
         masked: false,
+        declared: None,
+        active: vec![],
         runs: false,
         log_rows: N,
         n_base: 27,

@@ -2,7 +2,7 @@
 //! schedules (`FLAG_RUNS`), and prefix masking (`Circuit::masked(true)` / `FLAG_PREFIX`).
 
 use aspis_stark_air::builder::{self, Instr};
-use aspis_stark_air::format::{FLAG_LANES, FLAG_PREFIX, FLAG_RUNS};
+use aspis_stark_air::format::{FLAG_ACTIVE_RUNS, FLAG_INTERVAL, FLAG_LANES, FLAG_PREFIX, FLAG_RUNS};
 use aspis_stark_circuit::demos::*;
 use aspis_stark_circuit::*;
 
@@ -160,4 +160,100 @@ fn masked_demos_end_to_end() {
 
     let (c, inp) = poseidon_chain(256);
     run_masked_e2e("poseidon_chain(256)", c, inp, "hash.state[5]", 37);
+}
+
+#[test]
+fn exact_lengths_and_minimum_trace() {
+    for len in [149, 513, 900] {
+        let (c, input) = aspis_stark_circuit::demos::masked_fibonacci(len);
+        let k = c.compile().unwrap();
+        assert_eq!(k.report.rows, if len == 149 { 256 } else { 1024 });
+        let a = k.desc.active[0].1 as usize;
+        assert!(a >= len);
+        assert_eq!(k.report.rows - a - 1, 5 * (3 + k.config.ood_points as usize) + 4 * k.config.queries as usize);
+        let tr = c.witness(&input).unwrap();
+        let proof = k.prove_with_seed(&c, &tr, [len as u8; 32]).unwrap();
+        assert!(k.verify(&proof.publics, &proof.bytes));
+    }
+}
+
+#[test]
+fn derive_runs_and_protect_internal_successor() {
+    let mut c = Circuit::new(rows(256));
+    c.masked(true);
+    let x = c.column("x");
+    c.on_row(2, x.next().eq(7u32));
+    c.on_row(200, x.eq(7u32));
+    c.copy(x.at(3), x.at(200));
+    c.assign(x, |_| 7);
+    assert_eq!(c.required_runs(), vec![(2, 4), (200, 201)]);
+    assert!(c.compile_active_runs(&[(2,3), (200,201)]).is_err());
+    c.on_row(201, x.next().eq(7u32));
+    let runs = c.required_runs();
+    assert_eq!(runs, vec![(2,4), (200,202)]);
+    let k = c.compile_active_runs(&runs).unwrap();
+    assert_eq!(k.report.rows, 256);
+    let trace = c.witness(&Inputs::new()).unwrap();
+    let proof = k.prove_with_seed(&c, &trace, [54;32]).unwrap();
+    assert!(k.verify(&proof.publics, &proof.bytes));
+}
+
+#[test]
+fn avoid_fixed_mask_and_empty_residue() {
+    let mut c = Circuit::new(active_rows(129));
+    c.masked(true);
+    let x = c.column("x");
+    c.when(c.periodic(8, 255), x.eq(1u32));
+    c.on_row(128, x.next().eq(0u32));
+    assert_eq!(c.required_runs(), vec![(128, 129)]);
+    // At 256 rows the first layout leaves only the first half free (the
+    // SPARSE-MASKING.md counterexample [128, 255) at N=256).
+    // The compiler skips N=256 and promotes to 1,024 rows even when the
+    // exact failing parameters (b=15, q=18, k=2) are passed explicitly.
+    let k = c.compile_active_runs(&[(128, 255)]).unwrap();
+    assert_eq!(k.report.rows, 1024);
+    let forced = Params { log_blowup: Some(15), queries: Some(18), ood_points: Some(2), max_log_domain: Some(25) };
+    let k2 = c.compile_active_runs_with(&[(128, 255)], forced).unwrap();
+    assert!(k2.report.rows >= 1024, "compiler must never emit the N=256 [128,255) always-aborting layout");
+    // Restricting activity to the required [128, 129) makes mask weights available at N=256.
+    let k = c.compile_active_runs(&[(128, 129)]).unwrap();
+    assert_eq!(k.report.rows, 256);
+}
+
+#[test]
+fn explicit_prefix_layout_stays_available() {
+    // 1. Default masked(true) emits FLAG_PREFIX | FLAG_INTERVAL with largest A in smallest N.
+    let (c, inp) = masked_fibonacci(129);
+    let ki = c.compile().unwrap();
+    let ai = aspis_stark_air::view(&ki.description).unwrap();
+    assert_eq!(ki.report.rows, 256);
+    assert_ne!(ai.flags & FLAG_PREFIX as u32, 0);
+    assert_ne!(ai.flags & FLAG_INTERVAL as u32, 0);
+    assert_eq!(ai.flags & FLAG_ACTIVE_RUNS as u32, 0);
+    assert_eq!(ai.active_rows(), 163);
+
+    // 2. Explicit compile_prefix() emits legacy FLAG_PREFIX only (A = N/2, no FLAG_INTERVAL).
+    let kp = c.compile_prefix().unwrap();
+    let ap = aspis_stark_air::view(&kp.description).unwrap();
+    assert_eq!(kp.report.rows, 1024, "129 logical rows need N=1024 under A=N/2 prefix");
+    assert_ne!(ap.flags & FLAG_PREFIX as u32, 0);
+    assert_eq!(ap.flags & (FLAG_INTERVAL | FLAG_ACTIVE_RUNS) as u32, 0);
+    assert!(kp.desc.active.is_empty());
+    assert_eq!(ap.active_rows(), 512);
+    let tr = c.witness(&inp).unwrap();
+    let pp = kp.prove_with_seed(&c, &tr, [9; 32]).unwrap();
+    assert!(kp.verify(&pp.publics, &pp.bytes));
+
+    // 3. masked_prefix(true) setter reproduces legacy prefix at exact half (512 in 1024) without extra active_hi.
+    let (mut c512, inp512) = masked_fibonacci(512);
+    c512.masked_prefix(true);
+    assert_eq!(c512.mask_layout(), MaskLayout::Prefix);
+    let kp512 = c512.compile().unwrap();
+    let ap512 = aspis_stark_air::view(&kp512.description).unwrap();
+    assert_eq!(kp512.report.rows, 1024);
+    assert_eq!(ap512.flags & (FLAG_INTERVAL | FLAG_ACTIVE_RUNS) as u32, 0);
+    assert_eq!(ap512.active_rows(), 512);
+    let tr512 = c512.witness(&inp512).unwrap();
+    let pp512 = kp512.prove_with_seed(&c512, &tr512, [11; 32]).unwrap();
+    assert!(kp512.verify(&pp512.publics, &pp512.bytes));
 }

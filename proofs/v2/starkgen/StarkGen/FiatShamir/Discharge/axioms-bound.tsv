@@ -1,0 +1,7 @@
+StarkGen/FiatShamir/Discharge/VisibleAgree.lean	'StarkGen.FiatShamir.Discharge.Rust.candidate' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/VisibleAgree.lean	'StarkGen.FiatShamir.Discharge.Rust.visible_agree' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/Decoded.lean	'StarkGen.FiatShamir.Discharge.Rust.decoded_positions' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/ByteBound.lean	'StarkGen.FiatShamir.Discharge.Rust.win_of_receipt' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/ByteBound.lean	'StarkGen.FiatShamir.Discharge.Rust.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/ByteBound.lean	'StarkGen.FiatShamir.Discharge.Rust.ordinary_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+StarkGen/FiatShamir/Discharge/ByteBound.lean	'StarkGen.FiatShamir.Discharge.Rust.fibonacci_bound' depends on axioms: [propext, Classical.choice, Quot.sound]

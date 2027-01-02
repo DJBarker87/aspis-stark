@@ -1,20 +1,12 @@
 import StarkGen.V2IOPBridge
 
 /-!
-# V2's `guarantee` recovered from the parametric `guarantee` at `v2`
+# V2 extraction with the fixed enumeration
 
-`guarantee_v2` has exactly the type of `V2.Sound.IOP.guarantee` (checked by
-`example ... := rfl` below). Its proof instantiates the parametric
-`StarkGen.IOP.guarantee` at the configuration `v2`, with the geometry, AIR,
-strategy, prover, scan and relation carried over by `V2IOPBridge`, the three
-proximity premises obtained from V2's `BCH25_Theorem_4_6 K` premise through
-`prox_of_row`, and `ErrorBound v2 = R` (`v2_errorBound`). The probability is
-carried across the tape equivalence `tapeEquiv`: every V2 tape on which the V2
-acceptance is unexplained maps to a parametric tape on which the parametric
-acceptance is unexplained (`unexplained_to`).
-
-Statement class: composed model theorem (`guarantee_v2`); translation lemmas
-otherwise.
+The V2 decision embeds at the identity permutation. The translated V2
+strategy ignores the permutation, so each row event at that embedding
+also occurs at every other permutation. We count the row events on the
+product tape and use the parametric charges.
 -/
 
 open Polynomial Finset
@@ -22,6 +14,7 @@ open scoped Classical
 open V2.Sound
 
 set_option linter.unusedSectionVars false
+set_option maxRecDepth 4096
 set_option maxHeartbeats 400000
 noncomputable section
 namespace StarkGen.IOP.AtV2
@@ -42,6 +35,15 @@ theorem prob_le_of_equiv {Ω Ω' : Type} [Fintype Ω] [Fintype Ω'] (e : Ω ≃ 
         Finset.mem_filter] at hr ⊢
       exact h r hr)
     e.injective.injOn
+
+private theorem prod_ignore {X : Type} [Fintype X] (P : X → Prop) (Y : Type)
+    [Fintype Y] [Nonempty Y] :
+    prob (event fun z : X × Y => P z.1) = prob (event P) := by
+  have h := independent P (fun _ : Y => True)
+  have e : prob (event fun _ : Y => True) = 1 := by
+    simp [event, prob, Fintype.card_ne_zero]
+  rw [e,mul_one] at h
+  simpa only [and_true] using h
 
 section Trans
 variable [Fintype E] [Fintype K] (D : V2.Sound.IOP.Geometry B E K) (m : Finset E)
@@ -149,21 +151,73 @@ theorem falseAcceptance_to (bad : V2.Sound.IOP.FalseAcceptance D A m T w) :
   rintro ⟨v, hl, hc, hp, hr, hk⟩
   exact bad.2 ⟨v, hl, hc, pins_from D m T w hp, hr, by rw [← trace_to]; exact hk⟩
 
-/-- The V2 identities, read at a parametric tape through the inverse tape map. -/
-theorem laws_to (p : Strategy (V2.Sound.IOP.Game D m)) (P : V2.Sound.IOP.Prover D m)
-    {bits layout}
-    (laws : ∀ r, V2.Sound.IOP.Identities D A m (V2.Sound.IOP.run D m P r) r p bits layout) :
-    ∀ r, Identities v2 (geo D) (airOf A) m (run v2 (geo D) m (proverTo D m P) r) r
-      (stratTo D m p) bits (fun t => linksOf (layout t)) slotsV2 := fun r => by
-  have h := identities_to D m A (V2.Sound.IOP.run D m P (tapeFrom D m r)) (tapeFrom D m r) p
-    (laws (tapeFrom D m r))
-  rw [← run_to, to_from] at h
-  exact h
+attribute [local irreducible] modelFailure rowEvent
+
+section Charges
+variable {cfg : Config} {I : Type} [Fintype I] {D' : Geometry cfg I B E K}
+  {A' : Air cfg I E K} {m' : Finset E} [Nonempty (Outside m')] [Nonempty (Sample cfg I)]
+  {T' : Messages cfg I B E K} {w' : Coins cfg D' m'} {p' : Strategy (Game cfg D' m')}
+
+
+attribute [-instance] Fintype.decidablePiFintype in
+theorem unexplained_row {scan perm air} (rows : RowLayout cfg D' A' perm air)
+    (bad : Unexplained cfg D' A' m' T' w' scan perm air) (wf : cfg.WF) (C : Codes cfg D')
+    {bits layout slots} (laws' : Identities cfg D' A' m' T' w' p' bits layout slots) :
+    ∃ i ∈ tests, w' ∈ rowEvent (Game cfg D' m') p' i := by
+  have h := inclusion cfg D' A' m' T' w' p' scan perm air wf C rows laws' bad
+  have hit := covered cfg D' m' p' wf (x := w') h
+  exact mem_biUnion.mp hit
+
+attribute [-instance] Fintype.decidablePiFintype in
+theorem false_row (bad : FalseAcceptance cfg D' A' m' T' w') (wf : cfg.WF) (C : Codes cfg D')
+    {bits layout slots} (laws' : Identities cfg D' A' m' T' w' p' bits layout slots) :
+    ∃ i ∈ tests, w' ∈ rowEvent (Game cfg D' m') p' i := by
+  have h := false_implies_failure cfg D' A' m' T' w' p' bits layout slots wf C laws' bad
+  have hit := covered cfg D' m' p' wf (x := w') h
+  exact mem_biUnion.mp hit
+end Charges
+
+theorem row_extend (p : Strategy (V2.Sound.IOP.Game D m)) (i : Test) (σ : QueryPerm)
+    (h : tapeTo D m w ∈ rowEvent (Game v2 (geo D) m) (stratTo D m p) i) :
+    tapeEquiv D m (w,σ) ∈ rowEvent (Game v2 (geo D) m) (stratTo D m p) i := by
+  have hist : histFrom D m (before _ i (tapeEquiv D m (w,σ))) = before _ i w := by
+    funext j
+    exact congrFun (congrArg Prod.fst ((tapeEquiv D m).symm_apply_apply (w,σ))) j.val
+  simp only [rowEvent, occurs, play, stratTo, hist, hist_before] at h ⊢
+  cases i <;> exact h
+
+attribute [-instance] Fintype.decidablePiFintype in
+theorem count_fixed (p : Strategy (V2.Sound.IOP.Game D m))
+    (P : V2.Sound.IOP.Coins D m → Prop)
+    (bad : ∀ r, P r → ∃ i ∈ tests, tapeTo D m r ∈ rowEvent (Game v2 (geo D) m) (stratTo D m p) i)
+    (p₀ : Prox K v2.N₀ v2.dO v2.T₀ 1 v2.K₀)
+    (p₁ : Prox K v2.N₁ v2.d₁ v2.T₁ 3 v2.K₁)
+    (p₂ : Prox K v2.N₂ v2.d₂ v2.T₂ 3 v2.K₂)
+    (hf : Nat.card E = (2^31-1)^5) (hg : Nat.card K = (2^31-1)^10)
+    (hm : m.card = 2^31-1) : prob (event P) ≤ R := by
+  let s := Game v2 (geo D) m
+  let t := stratTo D m p
+  have cap : prob (groups (rowEvent s t)) ≤ ErrorBound v2 :=
+    one_submission _ v2.rowCost (fun i => integrate s v2.rowCost t i
+      (local_bound v2 m D.e (geo D).nodes v2_wf p₀ p₁ p₂ (Fintype.card_fin _)
+        (field_atom hf) (extension_atom hg hf) (outside_atom m hm hf) D.e.injective i))
+  have eq : prob (event fun z : V2.Sound.IOP.Coins D m × QueryPerm => P z.1) = prob (event P) := by
+    exact prod_ignore P QueryPerm
+  rw [← eq, ← v2_errorBound]
+  refine le_trans ?_ cap
+  rw [← show event (fun r => r ∈ groups (rowEvent s t)) = groups (rowEvent s t) by ext; simp]
+  apply prob_le_of_equiv (tapeEquiv D m)
+  rintro ⟨r,σ⟩ hr
+  unfold groups
+  rw [mem_biUnion]
+  obtain ⟨i,hi,h⟩ := bad r hr
+  exact ⟨i,hi,row_extend D m r p i σ h⟩
 
 end Trans
 
+attribute [-instance] Fintype.decidablePiFintype in
 /-- Composed model theorem: V2's `guarantee`, with its exact statement,
-obtained from the parametric `StarkGen.IOP.guarantee` at `v2`. -/
+obtained from the parametric inclusion and row bounds at `v2`. -/
 theorem guarantee_v2 (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.Air E K) (m : Finset E)
     [Nonempty (Outside m)] [Fintype E] [Fintype K]
     (p : Strategy (V2.Sound.IOP.Game D m)) (scan : V2.Sound.IOP.Scan)
@@ -177,24 +231,19 @@ theorem guarantee_v2 (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.Air E K
     prob (event fun r : V2.Sound.IOP.Coins D m =>
       V2.Sound.IOP.Unexplained D A m (V2.Sound.IOP.run D m P r) r scan perm air) ≤ R ∧
     R < unit133 := by
-  have lawsGen := laws_to D m A p P laws
-  have gen := guarantee v2 (geo D) (airOf A) m (stratTo D m p) (scanOf scan) perm (relOf air)
-    (proverTo D m P) v2_wf (codes_to D C) (rowLayout_to D A rows) lawsGen
-    (prox_of_row bch25_theorem_4_6 hg Row.circle) (prox_of_row bch25_theorem_4_6 hg Row.first)
-    (prox_of_row bch25_theorem_4_6 hg Row.second) (Fintype.card_fin _)
-    (field_atom hf) (extension_atom hg hf) (outside_atom m hm hf)
-  rw [v2_errorBound] at gen
-  refine ⟨le_trans (prob_le_of_equiv (tapeEquiv D m) fun r hr => ?_) gen,
-    v2_errorBound ▸ v2_errorBound_lt⟩
-  show Unexplained v2 (geo D) (airOf A) m (run v2 (geo D) m (proverTo D m P) (tapeTo D m r))
-    (tapeTo D m r) (scanOf scan) perm (relOf air)
-  rw [run_to]
-  exact unexplained_to D m A _ r scan perm air hr
+  refine ⟨count_fixed D m p _ ?_ (prox_of_row bch25_theorem_4_6 hg Row.circle)
+    (prox_of_row bch25_theorem_4_6 hg Row.first) (prox_of_row bch25_theorem_4_6 hg Row.second)
+    hf hg hm, v2_errorBound ▸ v2_errorBound_lt⟩
+  intro r hr
+  have h := identities_to D m A _ r p (laws r)
+  have bad := unexplained_to D m A _ r scan perm air hr
+  exact unexplained_row (rowLayout_to D A rows) bad v2_wf (codes_to D C) h
 
 example : type_of% @V2.Sound.IOP.guarantee = type_of% @guarantee_v2 := rfl
 
+attribute [-instance] Fintype.decidablePiFintype in
 /-- Composed model theorem: V2's `false_bound`, with its exact statement,
-obtained from the parametric `StarkGen.IOP.false_bound` at `v2`. -/
+obtained from the parametric false-acceptance inclusion and row bounds at `v2`. -/
 theorem false_bound_v2 (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.Air E K)
     (m : Finset E) [Nonempty (Outside m)] [Fintype E] [Fintype K]
     (p : Strategy (V2.Sound.IOP.Game D m)) (bits : V2.Sound.IOP.Bits ≃ V2.Sound.IOP.Row)
@@ -207,22 +256,18 @@ theorem false_bound_v2 (D : V2.Sound.IOP.Geometry B E K) (A : V2.Sound.IOP.Air E
     prob (event fun r : V2.Sound.IOP.Coins D m =>
       V2.Sound.IOP.FalseAcceptance D A m (V2.Sound.IOP.run D m P r) r) ≤ R ∧
     R < unit133 := by
-  have gen := false_bound v2 (geo D) (airOf A) m (stratTo D m p) bits
-    (fun t => linksOf (layout t)) slotsV2 (proverTo D m P) v2_wf (codes_to D C)
-    (laws_to D m A p P laws)
-    (prox_of_row bch25_theorem_4_6 hg Row.circle) (prox_of_row bch25_theorem_4_6 hg Row.first)
-    (prox_of_row bch25_theorem_4_6 hg Row.second) (Fintype.card_fin _)
-    (field_atom hf) (extension_atom hg hf) (outside_atom m hm hf)
-  rw [v2_errorBound] at gen
-  refine ⟨le_trans (prob_le_of_equiv (tapeEquiv D m) fun r hr => ?_) gen,
-    v2_errorBound ▸ v2_errorBound_lt⟩
-  show FalseAcceptance v2 (geo D) (airOf A) m (run v2 (geo D) m (proverTo D m P) (tapeTo D m r))
-    (tapeTo D m r)
-  rw [run_to]
-  exact falseAcceptance_to D m A _ r hr
+  refine ⟨count_fixed D m p _ ?_ (prox_of_row bch25_theorem_4_6 hg Row.circle)
+    (prox_of_row bch25_theorem_4_6 hg Row.first) (prox_of_row bch25_theorem_4_6 hg Row.second)
+    hf hg hm, v2_errorBound ▸ v2_errorBound_lt⟩
+  intro r hr
+  have h := identities_to D m A _ r p (laws r)
+  have bad := falseAcceptance_to D m A _ r hr
+  exact false_row bad v2_wf (codes_to D C) h
 
 example : type_of% @V2.Sound.IOP.false_bound = type_of% @false_bound_v2 := rfl
 
+#print axioms row_extend
+#print axioms count_fixed
 #print axioms prob_le_of_equiv
 #print axioms solution_from
 #print axioms extract_to

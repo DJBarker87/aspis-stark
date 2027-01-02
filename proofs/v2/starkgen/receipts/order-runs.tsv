@@ -1,0 +1,6 @@
+target	exit	seconds	peak_KiB	swaps	available_KiB	source_sha256
+cargo build --release -j1 --bin folded_order (missing examples)	101	0.01	20588	0	56210584	47d2fffb1cdd3565048a7070b386be710a7f76b35cb89e9b8d192af838eea415
+cargo build --release -j1 --bin folded_order	0	13.14	203440	0	56173072	47d2fffb1cdd3565048a7070b386be710a7f76b35cb89e9b8d192af838eea415
+folded_order	0	8.66	462528	0	56285056	47d2fffb1cdd3565048a7070b386be710a7f76b35cb89e9b8d192af838eea415
+StarkGen/Bytecode/SeededOrder.lean	1	0.23	477224	0	56350240	0e836cb5eb086dbd4c07d98061c606286e9fa5df866d53f2b93ae8521fc03ec7
+StarkGen/Bytecode/SeededOrder.lean	0	0.24	489640	0	56130780	eb394a4269c51506753f38e1bedf92a9d637df8752b848516cdc9ebdee6bd643

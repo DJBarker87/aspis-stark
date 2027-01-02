@@ -1,4 +1,4 @@
-import { mapWasmError } from './errors.js';
+import { AspisStarkError, ProveGuardError, mapWasmError } from './errors.js';
 import type {
   CircuitInfo,
   CompiledTemplate,
@@ -29,6 +29,18 @@ interface RawWasm {
   memoryBytes(): number;
   airId(description: Uint8Array): Uint8Array;
   prove(description: Uint8Array, trace: Uint8Array, publicInputs: Uint8Array, seed?: Uint8Array): Uint8Array;
+  proveWithAttempts(
+    description: Uint8Array,
+    trace: Uint8Array,
+    publicInputs: Uint8Array,
+    seed?: Uint8Array,
+  ): { proof: Uint8Array; attempts: number };
+  proveWithSeedSource(
+    description: Uint8Array,
+    trace: Uint8Array,
+    publicInputs: Uint8Array,
+    nextSeed: () => Uint8Array,
+  ): { proof: Uint8Array; attempts: number };
   verify(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): boolean;
   verifyDetailed(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): string;
   check(description: Uint8Array, trace: Uint8Array, publicInputs: Uint8Array): string;
@@ -48,6 +60,7 @@ interface RawWasm {
   templateAllowlistCompile(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
@@ -55,10 +68,12 @@ interface RawWasm {
   templateAllowlistWitness(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
     root: Uint32Array,
+    bound: Uint32Array,
     secret: Uint32Array,
     index: bigint,
     siblingsFlat: Uint32Array,
@@ -89,23 +104,33 @@ interface RawWasm {
     index: bigint,
     siblingsFlat: Uint32Array,
   ): RawTemplateWitness;
-  templatePreimageCompile(len: number, domain: number, masked: boolean): RawCompiledTemplate;
+  templatePreimageCompile(len: number, boundLen: number, domain: number, masked: boolean): RawCompiledTemplate;
   templatePreimageWitness(
     len: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     digest: Uint32Array,
+    bound: Uint32Array,
     preimage: Uint32Array,
   ): RawTemplateWitness;
-  templateRangeCheckCompile(bits: number, blindingLen: number, domain: number, masked: boolean): RawCompiledTemplate;
+  templateRangeCheckCompile(
+    bits: number,
+    blindingLen: number,
+    boundLen: number,
+    domain: number,
+    masked: boolean,
+  ): RawCompiledTemplate;
   templateRangeCheckWitness(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     commitment: Uint32Array,
     min: number,
     max: number,
+    bound: Uint32Array,
     value: number,
     blinding: Uint32Array,
   ): RawTemplateWitness;
@@ -138,8 +163,8 @@ export interface WasmBridge {
     description: Uint8Array,
     trace: Uint8Array,
     publicInputs: Uint8Array,
-    seed?: Uint8Array,
-  ): Promise<{ proof: Uint8Array; proveMs: number; memoryBytes: number }>;
+    options?: { seed?: Uint8Array; seedSource?: () => Uint8Array },
+  ): Promise<{ proof: Uint8Array; attempts: number; proveMs: number; memoryBytes: number }>;
   verify(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): Promise<boolean>;
   verifyDetailed(
     description: Uint8Array,
@@ -147,7 +172,12 @@ export interface WasmBridge {
     proof: Uint8Array,
   ): Promise<{ ok: boolean; error?: string }>;
   encodeTrace(logRows: number, nBase: number, columns: Uint32Array, c1: Uint32Array): Promise<Uint8Array>;
-  demoCircuit(kind: 'fib' | 'chain', logRows: number, logBlowup: number, queries: number): Promise<Uint8Array>;
+  demoCircuit(
+    kind: 'fib' | 'chain' | 'masked-fib' | 'masked-chain',
+    logRows: number,
+    logBlowup: number,
+    queries: number,
+  ): Promise<Uint8Array>;
   demoFibWitness(logRows: number, a0: number, b0: number): Promise<{ trace: Uint8Array; publicInputs: Uint8Array }>;
   demoChainWitness(logRows: number, init: Uint32Array): Promise<{ trace: Uint8Array; publicInputs: Uint8Array }>;
   explainProof(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): Promise<ExplainReport>;
@@ -161,6 +191,7 @@ export interface WasmBridge {
   templateAllowlistCompile(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
@@ -168,10 +199,12 @@ export interface WasmBridge {
   templateAllowlistWitness(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
     root: Uint32Array,
+    bound: Uint32Array,
     secret: Uint32Array,
     index: bigint,
     siblingsFlat: Uint32Array,
@@ -202,28 +235,33 @@ export interface WasmBridge {
     index: bigint,
     siblingsFlat: Uint32Array,
   ): Promise<TemplateWitnessResult>;
-  templatePreimageCompile(len: number, domain: number, masked: boolean): Promise<CompiledTemplate>;
+  templatePreimageCompile(len: number, boundLen: number, domain: number, masked: boolean): Promise<CompiledTemplate>;
   templatePreimageWitness(
     len: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     digest: Uint32Array,
+    bound: Uint32Array,
     preimage: Uint32Array,
   ): Promise<TemplateWitnessResult>;
   templateRangeCheckCompile(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
   ): Promise<CompiledTemplate>;
   templateRangeCheckWitness(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     commitment: Uint32Array,
     min: number,
     max: number,
+    bound: Uint32Array,
     value: number,
     blinding: Uint32Array,
   ): Promise<TemplateWitnessResult>;
@@ -317,13 +355,56 @@ class WorkerWasmBridge implements WasmBridge {
     return JSON.parse(json) as TraceCheckResult;
   }
 
-  prove(
+  async prove(
     description: Uint8Array,
     trace: Uint8Array,
     publicInputs: Uint8Array,
-    seed?: Uint8Array,
-  ): Promise<{ proof: Uint8Array; proveMs: number; memoryBytes: number }> {
-    return this.call({ op: 'prove', description, trace, publicInputs, seed }, 'prove');
+    options?: { seed?: Uint8Array; seedSource?: () => Uint8Array },
+  ): Promise<{ proof: Uint8Array; attempts: number; proveMs: number; memoryBytes: number }> {
+    if (options?.seed && options?.seedSource) {
+      throw new AspisStarkError('Seed', 'pass at most one of seed or seedSource', { stage: 'prove' });
+    }
+    if (options?.seedSource) {
+      const MAX_ATTEMPTS = 8;
+      const seen = new Set<string>();
+      const t0 = performance.now();
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const seed = options.seedSource();
+        if (!(seed instanceof Uint8Array) || seed.length !== 32) {
+          throw new AspisStarkError('Seed', 'the seed source must return a 32-byte Uint8Array', { stage: 'prove' });
+        }
+        const key = Array.from(seed).join(',');
+        if (seen.has(key)) {
+          throw new AspisStarkError('Prove:Config', 'proving failed (Config)', { stage: 'prove' });
+        }
+        seen.add(key);
+        try {
+          const res = await this.call<{ proof: Uint8Array; attempts: number; proveMs: number; memoryBytes: number }>(
+            { op: 'prove', description, trace, publicInputs, seed },
+            'prove',
+          );
+          return {
+            proof: res.proof,
+            attempts: attempt,
+            proveMs: performance.now() - t0,
+            memoryBytes: res.memoryBytes,
+          };
+        } catch (err) {
+          if (err instanceof ProveGuardError && attempt < MAX_ATTEMPTS) {
+            continue;
+          }
+          if (err instanceof ProveGuardError) {
+            throw new ProveGuardError(
+              'Prove:Guard',
+              `the self-check failed after ${MAX_ATTEMPTS} attempts with fresh seeds`,
+              { stage: 'prove', cause: err },
+            );
+          }
+          throw err;
+        }
+      }
+    }
+    return this.call({ op: 'prove', description, trace, publicInputs, seed: options?.seed }, 'prove');
   }
 
   verify(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): Promise<boolean> {
@@ -343,7 +424,12 @@ class WorkerWasmBridge implements WasmBridge {
     return this.call<Uint8Array>({ op: 'encodeTrace', logRows, nBase, columns, c1 }, 'trace');
   }
 
-  demoCircuit(kind: 'fib' | 'chain', logRows: number, logBlowup: number, queries: number): Promise<Uint8Array> {
+  demoCircuit(
+    kind: 'fib' | 'chain' | 'masked-fib' | 'masked-chain',
+    logRows: number,
+    logBlowup: number,
+    queries: number,
+  ): Promise<Uint8Array> {
     return this.call<Uint8Array>({ op: 'demoCircuit', kind, logRows, logBlowup, queries }, 'demo');
   }
 
@@ -401,12 +487,13 @@ class WorkerWasmBridge implements WasmBridge {
   async templateAllowlistCompile(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
   ): Promise<CompiledTemplate> {
     const raw = await this.call<RawCompiledTemplate>(
-      { op: 'templateAllowlistCompile', depth, secretLen, leafDomain, nodeDomain, masked },
+      { op: 'templateAllowlistCompile', depth, secretLen, boundLen, leafDomain, nodeDomain, masked },
       'template',
     );
     return parseCompiledTemplate(raw);
@@ -415,16 +502,31 @@ class WorkerWasmBridge implements WasmBridge {
   async templateAllowlistWitness(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
     root: Uint32Array,
+    bound: Uint32Array,
     secret: Uint32Array,
     index: bigint,
     siblingsFlat: Uint32Array,
   ): Promise<TemplateWitnessResult> {
     const raw = await this.call<RawTemplateWitness>(
-      { op: 'templateAllowlistWitness', depth, secretLen, leafDomain, nodeDomain, masked, root, secret, index, siblingsFlat },
+      {
+        op: 'templateAllowlistWitness',
+        depth,
+        secretLen,
+        boundLen,
+        leafDomain,
+        nodeDomain,
+        masked,
+        root,
+        bound,
+        secret,
+        index,
+        siblingsFlat,
+      },
       'template',
     );
     return parseTemplateWitness(raw);
@@ -486,9 +588,9 @@ class WorkerWasmBridge implements WasmBridge {
     return parseTemplateWitness(raw);
   }
 
-  async templatePreimageCompile(len: number, domain: number, masked: boolean): Promise<CompiledTemplate> {
+  async templatePreimageCompile(len: number, boundLen: number, domain: number, masked: boolean): Promise<CompiledTemplate> {
     const raw = await this.call<RawCompiledTemplate>(
-      { op: 'templatePreimageCompile', len, domain, masked },
+      { op: 'templatePreimageCompile', len, boundLen, domain, masked },
       'template',
     );
     return parseCompiledTemplate(raw);
@@ -496,13 +598,15 @@ class WorkerWasmBridge implements WasmBridge {
 
   async templatePreimageWitness(
     len: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     digest: Uint32Array,
+    bound: Uint32Array,
     preimage: Uint32Array,
   ): Promise<TemplateWitnessResult> {
     const raw = await this.call<RawTemplateWitness>(
-      { op: 'templatePreimageWitness', len, domain, masked, digest, preimage },
+      { op: 'templatePreimageWitness', len, boundLen, domain, masked, digest, bound, preimage },
       'template',
     );
     return parseTemplateWitness(raw);
@@ -511,11 +615,12 @@ class WorkerWasmBridge implements WasmBridge {
   async templateRangeCheckCompile(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
   ): Promise<CompiledTemplate> {
     const raw = await this.call<RawCompiledTemplate>(
-      { op: 'templateRangeCheckCompile', bits, blindingLen, domain, masked },
+      { op: 'templateRangeCheckCompile', bits, blindingLen, boundLen, domain, masked },
       'template',
     );
     return parseCompiledTemplate(raw);
@@ -524,16 +629,31 @@ class WorkerWasmBridge implements WasmBridge {
   async templateRangeCheckWitness(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     commitment: Uint32Array,
     min: number,
     max: number,
+    bound: Uint32Array,
     value: number,
     blinding: Uint32Array,
   ): Promise<TemplateWitnessResult> {
     const raw = await this.call<RawTemplateWitness>(
-      { op: 'templateRangeCheckWitness', bits, blindingLen, domain, masked, commitment, min, max, value, blinding },
+      {
+        op: 'templateRangeCheckWitness',
+        bits,
+        blindingLen,
+        boundLen,
+        domain,
+        masked,
+        commitment,
+        min,
+        max,
+        bound,
+        value,
+        blinding,
+      },
       'template',
     );
     return parseTemplateWitness(raw);
@@ -615,15 +735,20 @@ class DirectWasmBridge implements WasmBridge {
     description: Uint8Array,
     trace: Uint8Array,
     publicInputs: Uint8Array,
-    seed?: Uint8Array,
-  ): Promise<{ proof: Uint8Array; proveMs: number; memoryBytes: number }> {
+    options?: { seed?: Uint8Array; seedSource?: () => Uint8Array },
+  ): Promise<{ proof: Uint8Array; attempts: number; proveMs: number; memoryBytes: number }> {
+    if (options?.seed && options?.seedSource) {
+      throw new AspisStarkError('Seed', 'pass at most one of seed or seedSource', { stage: 'prove' });
+    }
     try {
       const mod = await this.load();
       const t0 = performance.now();
-      const proof = new Uint8Array(mod.prove(description, trace, publicInputs, seed));
+      const res = options?.seedSource
+        ? mod.proveWithSeedSource(description, trace, publicInputs, options.seedSource)
+        : mod.proveWithAttempts(description, trace, publicInputs, options?.seed);
       const proveMs = performance.now() - t0;
       const memoryBytes = mod.memoryBytes();
-      return { proof, proveMs, memoryBytes };
+      return { proof: new Uint8Array(res.proof), attempts: res.attempts, proveMs, memoryBytes };
     } catch (err) {
       throw mapWasmError(err, 'prove');
     }
@@ -660,7 +785,12 @@ class DirectWasmBridge implements WasmBridge {
     }
   }
 
-  async demoCircuit(kind: 'fib' | 'chain', logRows: number, logBlowup: number, queries: number): Promise<Uint8Array> {
+  async demoCircuit(
+    kind: 'fib' | 'chain' | 'masked-fib' | 'masked-chain',
+    logRows: number,
+    logBlowup: number,
+    queries: number,
+  ): Promise<Uint8Array> {
     try {
       return new Uint8Array((await this.load()).demoCircuit(kind, logRows, logBlowup, queries));
     } catch (err) {
@@ -758,13 +888,14 @@ class DirectWasmBridge implements WasmBridge {
   async templateAllowlistCompile(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
   ): Promise<CompiledTemplate> {
     try {
       return parseCompiledTemplate(
-        (await this.load()).templateAllowlistCompile(depth, secretLen, leafDomain, nodeDomain, masked),
+        (await this.load()).templateAllowlistCompile(depth, secretLen, boundLen, leafDomain, nodeDomain, masked),
       );
     } catch (err) {
       throw mapWasmError(err, 'template');
@@ -774,10 +905,12 @@ class DirectWasmBridge implements WasmBridge {
   async templateAllowlistWitness(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
     root: Uint32Array,
+    bound: Uint32Array,
     secret: Uint32Array,
     index: bigint,
     siblingsFlat: Uint32Array,
@@ -787,10 +920,12 @@ class DirectWasmBridge implements WasmBridge {
         (await this.load()).templateAllowlistWitness(
           depth,
           secretLen,
+          boundLen,
           leafDomain,
           nodeDomain,
           masked,
           root,
+          bound,
           secret,
           index,
           siblingsFlat,
@@ -869,9 +1004,9 @@ class DirectWasmBridge implements WasmBridge {
     }
   }
 
-  async templatePreimageCompile(len: number, domain: number, masked: boolean): Promise<CompiledTemplate> {
+  async templatePreimageCompile(len: number, boundLen: number, domain: number, masked: boolean): Promise<CompiledTemplate> {
     try {
-      return parseCompiledTemplate((await this.load()).templatePreimageCompile(len, domain, masked));
+      return parseCompiledTemplate((await this.load()).templatePreimageCompile(len, boundLen, domain, masked));
     } catch (err) {
       throw mapWasmError(err, 'template');
     }
@@ -879,14 +1014,16 @@ class DirectWasmBridge implements WasmBridge {
 
   async templatePreimageWitness(
     len: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     digest: Uint32Array,
+    bound: Uint32Array,
     preimage: Uint32Array,
   ): Promise<TemplateWitnessResult> {
     try {
       return parseTemplateWitness(
-        (await this.load()).templatePreimageWitness(len, domain, masked, digest, preimage),
+        (await this.load()).templatePreimageWitness(len, boundLen, domain, masked, digest, bound, preimage),
       );
     } catch (err) {
       throw mapWasmError(err, 'template');
@@ -896,12 +1033,13 @@ class DirectWasmBridge implements WasmBridge {
   async templateRangeCheckCompile(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
   ): Promise<CompiledTemplate> {
     try {
       return parseCompiledTemplate(
-        (await this.load()).templateRangeCheckCompile(bits, blindingLen, domain, masked),
+        (await this.load()).templateRangeCheckCompile(bits, blindingLen, boundLen, domain, masked),
       );
     } catch (err) {
       throw mapWasmError(err, 'template');
@@ -911,11 +1049,13 @@ class DirectWasmBridge implements WasmBridge {
   async templateRangeCheckWitness(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     commitment: Uint32Array,
     min: number,
     max: number,
+    bound: Uint32Array,
     value: number,
     blinding: Uint32Array,
   ): Promise<TemplateWitnessResult> {
@@ -924,11 +1064,13 @@ class DirectWasmBridge implements WasmBridge {
         (await this.load()).templateRangeCheckWitness(
           bits,
           blindingLen,
+          boundLen,
           domain,
           masked,
           commitment,
           min,
           max,
+          bound,
           value,
           blinding,
         ),

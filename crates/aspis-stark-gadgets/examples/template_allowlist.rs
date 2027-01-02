@@ -1,6 +1,8 @@
 //! Ready-made allowlist membership template example.
 
-use aspis_stark_gadgets::templates::{allowlist, AllowlistConfig, AllowlistPublic, AllowlistWitness};
+use aspis_stark_gadgets::templates::{
+    allowlist, encode_bytes32, AllowlistConfig, AllowlistPublic, AllowlistWitness,
+};
 
 fn main() {
     let tpl = allowlist(AllowlistConfig::default()).expect("compile allowlist");
@@ -12,7 +14,7 @@ fn main() {
     let leaves: Vec<[u32; 10]> = secrets.iter().map(|s| tpl.leaf(s)).collect();
     let (root, siblings) = tpl.proof_for_leaf(&leaves, 2);
 
-    let public = AllowlistPublic { root };
+    let public = AllowlistPublic { root, bound: encode_bytes32(&[0x42u8; 32]).to_vec() };
     let witness = AllowlistWitness { secret: secrets[2].clone(), index: 2, siblings };
     let proof = tpl.prove(&public, &witness).expect("prove");
     assert!(tpl.verify(&public, &proof.bytes));

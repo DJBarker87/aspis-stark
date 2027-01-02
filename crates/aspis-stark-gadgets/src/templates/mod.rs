@@ -4,14 +4,16 @@
 //! a typed public-input struct, a [`CostReport`](aspis_stark_circuit::CostReport),
 //! and `prove` / `verify` helpers:
 //!
-//! * [`allowlist`]: Merkle allowlist membership (`root` public; member secret and path private).
+//! * [`allowlist`]: Merkle allowlist membership with optional transcript-bound payload (`root`,
+//!   `bound` public; member secret and path private).
 //! * [`claim`]: one-time allowlist claim with an application-scoped nullifier and optional
 //!   transcript-bound payload such as a recipient address (`root`, `nullifier`, `bound` public;
 //!   secret and path private).
-//! * [`preimage`]: Poseidon2-24 hash preimage of configurable length (`digest` public; preimage
-//!   private).
+//! * [`preimage`]: Poseidon2-24 hash preimage of configurable length with optional
+//!   transcript-bound payload (`digest`, `bound` public; preimage private).
 //! * [`range_check`]: committed value inside public bounds `0 <= min <= value <= max < 2^bits`
-//!   (`commitment`, `min`, `max` public; `value` and `blinding` private).
+//!   with optional transcript-bound payload (`commitment`, `min`, `max`, `bound` public; `value`
+//!   and `blinding` private).
 //!
 //! All four templates use distinct nonzero M31 domain separators for leaves, internal Merkle
 //! nodes, nullifiers, commitments and preimage hashes, matching `solmath-fields 0.1.0`
@@ -48,6 +50,27 @@ pub fn encode_bytes32(bytes: &[u8; 32]) -> [u32; 9] {
         out[bit / 30] |= (b as u32) << (bit % 30);
     }
     out
+}
+
+/// Inverse of [`encode_bytes32`]: reconstruct a 32-byte value from nine canonical
+/// 30-bit M31 elements, returning `None` if any limb has nonzero bits above its
+/// valid width (`>= 2^30` for limbs `0..8`, `>= 2^16` for limb `8`).
+pub fn decode_bytes32(limbs: &[u32; 9]) -> Option<[u8; 32]> {
+    for &x in &limbs[..8] {
+        if x >= (1u32 << 30) {
+            return None;
+        }
+    }
+    if limbs[8] >= (1u32 << 16) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for bit in 0..256 {
+        if (limbs[bit / 30] >> (bit % 30)) & 1 != 0 {
+            out[bit / 8] |= 1u8 << (bit % 8);
+        }
+    }
+    Some(out)
 }
 
 /// Build a Merkle proof `(index, siblings)` for leaf `index` from a complete list of leaf digests.

@@ -9,10 +9,6 @@ pub fn filled<T: Copy>(n: usize, v: T) -> Result<Vec<T>, Error> {
     if out.try_reserve_exact(n).is_err() {
         return Err(Error::Allocation);
     }
-    let mut i = 0;
-    while i < n {
-        out.push(v);
-        i += 1;
-    }
+    out.resize(n, v);
     Ok(out)
 }

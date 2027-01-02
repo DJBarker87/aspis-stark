@@ -1,0 +1,9 @@
+'StarkGen.Zk.Prefix.Seeded.Order.same_until' depends on axioms: [propext, Quot.sound]
+'StarkGen.Zk.Prefix.Seeded.Order.capacity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'StarkGen.Zk.Prefix.Seeded.Order.folded_order' depends on axioms: [propext, Classical.choice, Quot.sound]
+masked_fib(10,13,21) registered, AIR digest [d7, 55, af, a7, c3, 45, 91, 7d, a8, 00, a5, ad, 78, ec, 79, 96, e3, 9c, d8, 9a, 78, 73, a6, 95, f6, 3c, 48, 5a, 80, 1c, 01, 13]
+published 60576 bytes, changed reads 0
+published 60576 bytes, changed reads 1
+513 distinct salts matched in order, all 513 folded payloads changed
+25-byte opening domain registered
+three OOD points registered

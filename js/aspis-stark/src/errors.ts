@@ -2,7 +2,8 @@ import { ERR_CPI_BASE, ERR_REGISTER_BASE, ERR_VERIFY_BASE } from './constants.js
 import type { ExplainReport, UploadHandle } from './types.js';
 
 /**
- * Plain-English explanations for the 31 `aspis_stark_air::Error` variants (0..30).
+ * Plain-English explanations for all 40 `aspis_stark_air::Error` variants (0..39).
+ * Kept in exact order with `crates/aspis-stark-air/src/air.rs`.
  */
 export const AIR_ERROR_NAMES: readonly string[] = [
   'Truncated',
@@ -36,6 +37,15 @@ export const AIR_ERROR_NAMES: readonly string[] = [
   'ScopeCopy',
   'ScopeConditions',
   'Input',
+  'ScopeLanes',
+  'ScopeSums',
+  'ScopeSelectors',
+  'DegreeSaturated',
+  'ConstantRegister',
+  'NoPoseidon',
+  'Masking',
+  'ScopeHelperAlias',
+  'ScopeDomains',
 ];
 
 const AIR_ERROR_MESSAGES: Record<string, string> = {
@@ -47,7 +57,7 @@ const AIR_ERROR_MESSAGES: Record<string, string> = {
   TotalLen: 'The circuit description total length header does not match its byte length.',
   Shape: 'The circuit shape (row count, columns, or openings) is out of range.',
   Protocol: 'A protocol parameter (blowup, queries, OOD points, or fold arity) is invalid.',
-  PublicTypes: 'The public-input type table in the circuit description is malformed.',
+  PublicTypes: 'The public-input type table is malformed or exceeds the 10,239-byte VERIFY buffer limit.',
   Constant: 'A constant value in the circuit description is not canonical in M31.',
   Poseidon: 'The Poseidon2 parameter table in the circuit description is invalid.',
   RowSet: 'A row-selector set in the circuit description is invalid.',
@@ -70,6 +80,15 @@ const AIR_ERROR_MESSAGES: Record<string, string> = {
   ScopeCopy: 'Registration rule S4 failed: copy-argument table shape does not match the registration scope.',
   ScopeConditions: 'Registration rule S5 failed: paired copy entries have differing conditions.',
   Input: 'Runtime input length or field encoding is invalid.',
+  ScopeLanes: 'Registration rule S8 failed: an emitted value depends on a challenge or non-base column, or LOGUP outputs are not last.',
+  ScopeSums: 'Registration rule S9 failed: the sum terms do not match the LogUp helper term.',
+  ScopeSelectors: 'Registration rule S10 failed: LOGUP row selectors or activity do not cover the table entries.',
+  DegreeSaturated: 'Registration rule S11 failed: a constraint or sum-term degree reached 255.',
+  ConstantRegister: 'Rule 5 failed: an instruction writes constant register 0 or 1.',
+  NoPoseidon: 'Rule 9 failed: POS2 instruction used without a Poseidon2 section.',
+  Masking: 'Prefix or declared masking shape, padding, or reserved columns are invalid.',
+  ScopeHelperAlias: 'Registration rule S9 failed: LOGUP helper operands were not loaded from two distinct helper columns at identity.',
+  ScopeDomains: 'Registration rule S12 failed: transcript seed or opening domain overlaps a framed absorption, short request, Merkle node, or the other domain.',
 };
 
 /**
@@ -111,6 +130,14 @@ export const CPI_PROGRAM_ERRORS: Record<number, { name: string; message: string 
   [ERR_CPI_BASE + 3]: { name: 'Malformed', message: 'Return data did not match the 73-byte ASTKRES1 format.' },
   [ERR_CPI_BASE + 4]: { name: 'WrongAir', message: 'Return data authenticated a different AIR ID than requested.' },
   [ERR_CPI_BASE + 5]: { name: 'WrongPublicInput', message: 'Return data authenticated a different public input hash.' },
+  [ERR_CPI_BASE + 6]: {
+    name: 'PublicInputTooLarge',
+    message: 'Public input exceeds the 10,239-byte CPI instruction data limit.',
+  },
+  [ERR_CPI_BASE + 7]: {
+    name: 'WrongBound',
+    message: 'The bound 32-byte payload in the public input does not match the expected recipient or binding value.',
+  },
 };
 
 export class AspisStarkError extends Error {
@@ -143,6 +170,7 @@ export class AspisStarkError extends Error {
 
 export class InvalidCircuitError extends AspisStarkError {}
 export class UnsatisfiedTraceError extends AspisStarkError {}
+export class ProveGuardError extends AspisStarkError {}
 export class NotRegisteredError extends AspisStarkError {}
 export class ProofRejectedError extends AspisStarkError {}
 export class ReturnDataError extends AspisStarkError {}
@@ -215,6 +243,9 @@ export function mapWasmError(err: unknown, stage = 'prove'): AspisStarkError {
     const variant = rawCode.slice('Description:'.length);
     const msg = AIR_ERROR_MESSAGES[variant] ?? rawMsg;
     return new InvalidCircuitError(rawCode, msg, { stage, cause: err });
+  }
+  if (rawCode === 'Prove:Guard') {
+    return new ProveGuardError(rawCode, rawMsg, { stage, cause: err });
   }
   if (rawCode.startsWith('Prove:') || rawCode.startsWith('Trace:')) {
     return new UnsatisfiedTraceError(rawCode, rawMsg, { stage, cause: err });

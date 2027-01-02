@@ -19,13 +19,16 @@ export const TAG_VERIFY = 0x02;
 export const TAG_UPLOAD_WRITE = 0x01;
 export const TAG_UPLOAD_CLOSE = 0x02;
 
-/** Example caller instruction tag and public-input sources. */
+/** Example caller instruction tags and public-input sources. */
 export const TAG_CALLER_CHECK = 0x01;
+export const TAG_CALLER_DELEGATE = 0x02;
 export const SOURCE_FIB = 0;
 export const SOURCE_ACCOUNT = 1;
 export const SOURCE_INLINE = 2;
 export const RECORD_SEED = 'aspis-stark-record';
-export const RECORD_BYTES = 1 + 32 + 32 + 8; // 73
+export const RECORD_BYTES = 1 + 32 + 32 + 8 + 32; // 105
+/** Maximum public-input bytes accepted by VERIFY over CPI (10,240 - 1 tag byte). */
+export const MAX_PUBLIC_INPUT_BYTES = 10_239;
 
 /** AIR account layout constants. */
 export const AIR_SEED = 'aspis-stark-air';

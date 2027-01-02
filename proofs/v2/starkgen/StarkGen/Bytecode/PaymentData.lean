@@ -816,8 +816,12 @@ def tail : List Instr :=
   .mul 451 449 450,
   .emitsum 451]
 
+def paymentDomains : Domains :=
+  .ascii "UNPROVED:R1:PRIVATE-SALTED:SEMANTIC:FEE:V2v2-f5h-a2t-gaff-b21-q21-nk1"
+    "UNPROVED:V2:F5G:PRIVATE-SALTED:P3" 2
+
 def payment_description : Description :=
   ⟨shape, proto, List.replicate 41 .bit ++ List.replicate 263 .base, pool, some params,
-   sets, [table], 452, loads ++ poseidon ++ packed ++ lookup ++ emit ++ tail, 1, false, false, false, [], 69, (347,347,307)⟩
+   sets, [table], 452, loads ++ poseidon ++ packed ++ lookup ++ emit ++ tail, 1, false, false, false, [], false, false, [], paymentDomains, (347,347,307)⟩
 
 end StarkGen.Bytecode.Payment

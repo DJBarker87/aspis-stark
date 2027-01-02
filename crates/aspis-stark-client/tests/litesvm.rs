@@ -341,5 +341,5 @@ fn direct_verify_instruction_succeeds() {
 }
 
 fn aspis_stark_example_caller_record() -> usize {
-    1 + 32 + 32 + 8
+    1 + 32 + 32 + 8 + 32
 }

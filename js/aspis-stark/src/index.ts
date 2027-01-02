@@ -40,6 +40,7 @@ export { createSignatureWatcher, deriveWsUrl, type SignatureNotification, type S
 export {
   buildVerifyInstruction,
   callerCheckInstruction,
+  callerDelegateInstruction,
   computeBudgetInstructions,
   createAccountWithSeedInstruction,
   defaultVerifyBudgetInstructions,
@@ -49,6 +50,7 @@ export {
   uploadWriteInstruction,
   verifyComputeUnitLimit,
 } from './instructions.js';
+export { computeWriteChunkBytes } from './tx.js';
 export {
   bytesEqual,
   deriveAirPda,
@@ -80,6 +82,7 @@ export {
   LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
   MAX_COMPUTE_UNITS,
   MAX_DESCRIPTION_BYTES,
+  MAX_PUBLIC_INPUT_BYTES,
   MAX_VERIFY_CEILING,
   PACKET_BYTES,
   RECORD_BYTES,
@@ -95,6 +98,7 @@ export {
   STATE_REGISTERED,
   SYSTEM_PROGRAM_ID,
   TAG_CALLER_CHECK,
+  TAG_CALLER_DELEGATE,
   TAG_REGISTER_AIR,
   TAG_UPLOAD_CLOSE,
   TAG_UPLOAD_WRITE,
@@ -112,6 +116,7 @@ export {
   InvalidCircuitError,
   NotRegisteredError,
   ProofRejectedError,
+  ProveGuardError,
   ReturnDataError,
   RpcError,
   UnsatisfiedTraceError,

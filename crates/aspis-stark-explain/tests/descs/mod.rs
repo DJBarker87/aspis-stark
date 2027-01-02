@@ -80,6 +80,8 @@ pub fn all_uncounted() -> Desc {
     Desc {
         version: 1,
         masked: false,
+        declared: None,
+        active: vec![],
         runs: false,
         log_rows: N,
         n_base: 27,
@@ -194,6 +196,8 @@ pub fn scoped(g: Prg, f: impl Fn(&mut Desc)) -> Desc {
     let mut d = Desc {
         version: 1,
         masked: false,
+        declared: None,
+        active: vec![],
         runs: false,
         log_rows: SN,
         n_base: 3,

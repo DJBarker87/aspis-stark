@@ -85,6 +85,177 @@ struct SideSums {
 }
 
 #[inline(never)]
+fn dot_push(d: &mut DenseDot, a: F, b: F) {
+    d.push(a, b);
+}
+
+#[inline(never)]
+fn challenge_window_dot(nw: usize, side_mask: u64, coeff: &[F; 64], wins: &[F], win_base: usize, tag_acc: F) -> F {
+    let mut d = DenseDot::new();
+    let mut rem = side_mask;
+    let mut w = 0usize;
+    while w < nw && rem != 0 {
+        if rem & 1 != 0 {
+            dot_push(&mut d, coeff[w], wins[win_base + w]);
+        }
+        rem >>= 1;
+        w += 1;
+    }
+    tag_acc.add(d.finish())
+}
+
+#[inline(never)]
+fn fill_side_challenges(
+    nw: usize,
+    k: usize,
+    side: usize,
+    side_mask: u64,
+    coeff: &[F; 64],
+    wins: &[F],
+    tag_acc: F,
+    v: &mut [F; 32],
+) {
+    let mut j = 0usize;
+    while j < k {
+        v[side * 4 + j] = challenge_window_dot(nw, side_mask, coeff, wins, j * 64, tag_acc);
+        j += 1;
+    }
+}
+
+#[inline(always)]
+fn add_hi_entry(h: [u32; 5], delta: u64, sh: &mut [u64; 5], sd: &mut [u64; 5], swin: &mut [u64; 5]) {
+    let h0 = h[0] as u64;
+    let h1 = h[1] as u64;
+    let h2 = h[2] as u64;
+    let h3 = h[3] as u64;
+    let h4 = h[4] as u64;
+    sh[0] += h0;
+    sh[1] += h1;
+    sh[2] += h2;
+    sh[3] += h3;
+    sh[4] += h4;
+    sd[0] += h0 * delta;
+    sd[1] += h1 * delta;
+    sd[2] += h2 * delta;
+    sd[3] += h3 * delta;
+    sd[4] += h4 * delta;
+    swin[0] += h0;
+    swin[1] += h1;
+    swin[2] += h2;
+    swin[3] += h3;
+    swin[4] += h4;
+}
+
+#[inline(never)]
+fn accum_group_entries_v1(
+    b: &[u8],
+    entries_at: usize,
+    ne: usize,
+    side: usize,
+    g_lo: usize,
+    hi: &[F],
+    publics: &[u8],
+    e: &mut usize,
+    scratch: &mut [[u64; 5]],
+) -> ([u64; 5], [u64; 5], [u64; 5], u64) {
+    let mut sh = [0u64; 5];
+    let mut sd = [0u64; 5];
+    let mut sw = [0u64; 5];
+    let mut group_mask = 0u64;
+    let mut cur = *e;
+    while cur < ne {
+        let at = entries_at + ENTRY_BYTES * cur;
+        if rd_u8(b, at) as usize != side || rd_u8(b, at + 3) as usize != g_lo {
+            break;
+        }
+        let block = rd_u16(b, at + 1) as usize;
+        let delta = rd_u32(b, at + 4) as u64;
+        let win = rd_u8(b, at + 8) as usize;
+        let cond = rd_u8(b, at + 9);
+        add_hi_entry(hi[block].0, delta, &mut sh, &mut sd, &mut scratch[win]);
+        group_mask |= 1u64 << (win as u32);
+        let active = if cond == COND_ALWAYS {
+            true
+        } else {
+            let p = rd_u16(b, at + 10) as usize;
+            let bit = rd_u32(publics, 4 * p);
+            if cond == COND_SET { bit == 1 } else { bit == 0 }
+        };
+        if active {
+            acc_add(&mut sw, hi[block]);
+        }
+        cur += 1;
+    }
+    *e = cur;
+    (sh, sd, sw, group_mask)
+}
+
+#[inline(never)]
+fn fold_group_windows_v1(nw: usize, group_mask: u64, low: F, scratch: &mut [[u64; 5]]) {
+    let mut w = 0usize;
+    while w < nw {
+        if (group_mask >> (w as u32)) & 1 == 1 {
+            let hs = reduce5(&scratch[w]);
+            scratch[w] = [0u64; 5];
+            let r = hs.mul_raw(low);
+            acc_add_raw(&mut scratch[nw + w], &r);
+        }
+        w += 1;
+    }
+}
+
+#[inline(never)]
+fn reduce_side_windows(nw: usize, base: usize, side_mask: u64, scratch: &mut [[u64; 5]], coeff: &mut [F; 64]) {
+    let mut rem = side_mask;
+    let mut w = 0usize;
+    while w < nw && rem != 0 {
+        if rem & 1 != 0 {
+            coeff[w] = reduce5(&scratch[base + w]);
+            scratch[base + w] = [0u64; 5];
+        }
+        rem >>= 1;
+        w += 1;
+    }
+}
+
+#[inline(never)]
+fn accum_side_v1(
+    b: &[u8],
+    t: &TableView,
+    hi: &[F],
+    lo: &[F],
+    publics: &[u8],
+    side: usize,
+    e: &mut usize,
+    scratch: &mut [[u64; 5]],
+) -> (F, F, u64) {
+    let nw = t.n_windows as usize;
+    let ne = t.n_entries as usize;
+    let tag_base = t.tag_base as u64;
+    let mut wt_dot = DenseDot::new();
+    let mut tag_dot = DenseDot::new();
+    let mut side_mask = 0u64;
+    while *e < ne && rd_u8(b, t.entries_at + ENTRY_BYTES * (*e)) as usize == side {
+        let g_lo = rd_u8(b, t.entries_at + ENTRY_BYTES * (*e) + 3) as usize;
+        let (sh, sd, sw, group_mask) =
+            accum_group_entries_v1(b, t.entries_at, ne, side, g_lo, hi, publics, e, scratch);
+        let low = lo[g_lo];
+        let tag_sum = Quintic([
+            red_u64(fold_m31(sh[0]) * tag_base + sd[0]),
+            red_u64(fold_m31(sh[1]) * tag_base + sd[1]),
+            red_u64(fold_m31(sh[2]) * tag_base + sd[2]),
+            red_u64(fold_m31(sh[3]) * tag_base + sd[3]),
+            red_u64(fold_m31(sh[4]) * tag_base + sd[4]),
+        ]);
+        tag_dot.push(low, tag_sum);
+        wt_dot.push(low, reduce5(&sw));
+        fold_group_windows_v1(nw, group_mask, low, scratch);
+        side_mask |= group_mask;
+    }
+    (wt_dot.finish(), tag_dot.finish(), side_mask)
+}
+
+#[inline(never)]
 fn side_sums(
     b: &[u8],
     t: &TableView,
@@ -98,109 +269,160 @@ fn side_sums(
     let nw = t.n_windows as usize;
     let n_sides = (t.n_p + t.n_c) as usize;
     let mut out = SideSums { v: [F::ZERO; 32], w: [F::ZERO; 8] };
-    // scratch[0..nw]: per-window block sums inside the current group.
-    // scratch[nw..2nw]: per-window raw products with lo, accumulated over the side.
-    let tag_base = t.tag_base as u64;
-    let ne = t.n_entries as usize;
     let mut e = 0usize;
     let mut side = 0usize;
+    let mut coeff = [F::ZERO; 64];
     while side < n_sides {
-        let mut wt_dot = DenseDot::new();
-        let mut tag_dot = DenseDot::new();
-        let mut side_mask = 0u64;
-        // Entries of this side.
-        while e < ne && rd_u8(b, t.entries_at + ENTRY_BYTES * e) as usize == side {
-            let g_lo = rd_u8(b, t.entries_at + ENTRY_BYTES * e + 3) as usize;
-            let mut sh = [0u64; 5];
-            let mut sd = [0u64; 5];
-            let mut sw = [0u64; 5];
-            let mut group_mask = 0u64;
-            while e < ne {
-                let at = t.entries_at + ENTRY_BYTES * e;
-                if rd_u8(b, at) as usize != side || rd_u8(b, at + 3) as usize != g_lo {
-                    break;
-                }
-                let block = rd_u16(b, at + 1) as usize;
-                let delta = rd_u32(b, at + 4) as u64;
-                let win = rd_u8(b, at + 8) as usize;
-                let cond = rd_u8(b, at + 9);
-                let h = hi[block].0;
-                let mut l = 0usize;
-                while l < 5 {
-                    let hl = h[l] as u64;
-                    sh[l] += hl;
-                    sd[l] += hl * delta;
-                    scratch[win][l] += hl;
-                    l += 1;
-                }
-                group_mask |= 1u64 << (win as u32);
-                let active = if cond == COND_ALWAYS {
-                    true
-                } else {
-                    let p = rd_u16(b, at + 10) as usize;
-                    let bit = rd_u32(publics, 4 * p);
-                    if cond == COND_SET {
-                        bit == 1
-                    } else {
-                        bit == 0
-                    }
-                };
-                if active {
-                    acc_add(&mut sw, hi[block]);
-                }
-                e += 1;
-            }
-            let low = lo[g_lo];
-            // Tag sum: sum h * (tag_base + delta) = fold(sum h) * tag_base + sum h * delta.
-            let tag_sum = Quintic([
-                red_u64(fold_m31(sh[0]) * tag_base + sd[0]),
-                red_u64(fold_m31(sh[1]) * tag_base + sd[1]),
-                red_u64(fold_m31(sh[2]) * tag_base + sd[2]),
-                red_u64(fold_m31(sh[3]) * tag_base + sd[3]),
-                red_u64(fold_m31(sh[4]) * tag_base + sd[4]),
-            ]);
-            tag_dot.push(low, tag_sum);
-            wt_dot.push(low, reduce5(&sw));
-            let mut w = 0usize;
-            while w < nw {
-                if (group_mask >> (w as u32)) & 1 == 1 {
-                    let hs = reduce5(&scratch[w]);
-                    scratch[w] = [0u64; 5];
-                    let r = hs.mul_raw(low);
-                    acc_add_raw(&mut scratch[nw + w], &r);
-                }
-                w += 1;
-            }
-            side_mask |= group_mask;
-        }
-        out.w[side] = wt_dot.finish();
-        let tag_acc = tag_dot.finish();
-        // Per challenge: v = tag part + sum_w coeff_w * W_w.
-        let mut coeff = [F::ZERO; 64];
-        let mut w = 0usize;
-        while w < nw {
-            if (side_mask >> (w as u32)) & 1 == 1 {
-                coeff[w] = reduce5(&scratch[nw + w]);
-                scratch[nw + w] = [0u64; 5];
-            }
-            w += 1;
-        }
-        let mut j = 0usize;
-        while j < k {
-            let mut d = DenseDot::new();
-            let mut w = 0usize;
-            while w < nw {
-                if (side_mask >> (w as u32)) & 1 == 1 {
-                    d.push(coeff[w], wins[j * 64 + w]);
-                }
-                w += 1;
-            }
-            out.v[side * 4 + j] = tag_acc.add(d.finish());
-            j += 1;
-        }
+        let (wt, tag_acc, side_mask) = accum_side_v1(b, t, hi, lo, publics, side, &mut e, scratch);
+        out.w[side] = wt;
+        reduce_side_windows(nw, nw, side_mask, scratch, &mut coeff);
+        fill_side_challenges(nw, k, side, side_mask, &coeff, wins, tag_acc, &mut out.v);
         side += 1;
     }
     out
+}
+
+/// Accumulate one run into `(r, d)` using a flat indexed `split_at` loop.
+#[inline(always)]
+fn accum_run(mut run: &[u8], hi: &[F], r: &mut [u64; 5], d: &mut [u64; 5]) {
+    let (mut r0, mut r1, mut r2, mut r3, mut r4) = (r[0], r[1], r[2], r[3], r[4]);
+    let (mut d0, mut d1, mut d2, mut d3, mut d4) = (d[0], d[1], d[2], d[3], d[4]);
+    while run.len() >= RUN_ENTRY_BYTES {
+        let (c, next) = run.split_at(RUN_ENTRY_BYTES);
+        run = next;
+        let block = u16::from_le_bytes([c[0], c[1]]) as usize;
+        let delta = u32::from_le_bytes([c[2], c[3], c[4], c[5]]) as u64;
+        let h = hi[block].0;
+        let (h0, h1, h2, h3, h4) = (h[0] as u64, h[1] as u64, h[2] as u64, h[3] as u64, h[4] as u64);
+        r0 += h0;
+        r1 += h1;
+        r2 += h2;
+        r3 += h3;
+        r4 += h4;
+        d0 += h0 * delta;
+        d1 += h1 * delta;
+        d2 += h2 * delta;
+        d3 += h3 * delta;
+        d4 += h4 * delta;
+    }
+    r[0] = r0;
+    r[1] = r1;
+    r[2] = r2;
+    r[3] = r3;
+    r[4] = r4;
+    d[0] = d0;
+    d[1] = d1;
+    d[2] = d2;
+    d[3] = d3;
+    d[4] = d4;
+}
+
+#[inline(always)]
+fn accum_win_runs(
+    tb: &[u8],
+    nr: usize,
+    side: usize,
+    g_lo: u8,
+    win: u8,
+    hi: &[F],
+    publics: &[u8],
+    r_idx: &mut usize,
+    p_off: &mut usize,
+    dsum: &mut [u64; 5],
+    off: &mut [u64; 5],
+) -> [u64; 5] {
+    let mut r = *r_idx;
+    let mut p = *p_off;
+    let mut g = [0u64; 5];
+    while r < nr && tb[p] as usize == side && tb[p + 1] == g_lo && tb[p + 2] == win {
+        let cond = tb[p + 3];
+        let cp = rd_u16(tb, p + 4) as usize;
+        let count = rd_u16(tb, p + 6) as usize;
+        p += RUN_BYTES;
+        let run = &tb[p..p + RUN_ENTRY_BYTES * count];
+        p += RUN_ENTRY_BYTES * count;
+        let inactive = cond != COND_ALWAYS && (rd_u32(publics, 4 * cp) == 1) != (cond == COND_SET);
+        if inactive {
+            let before = g;
+            accum_run(run, hi, &mut g, dsum);
+            off[0] += g[0] - before[0];
+            off[1] += g[1] - before[1];
+            off[2] += g[2] - before[2];
+            off[3] += g[3] - before[3];
+            off[4] += g[4] - before[4];
+        } else {
+            accum_run(run, hi, &mut g, dsum);
+        }
+        r += 1;
+    }
+    *r_idx = r;
+    *p_off = p;
+    g
+}
+
+#[inline(always)]
+fn accum_group_runs(
+    tb: &[u8],
+    nr: usize,
+    side: usize,
+    g_lo: u8,
+    hi: &[F],
+    low: F,
+    publics: &[u8],
+    r_idx: &mut usize,
+    p_off: &mut usize,
+    scratch: &mut [[u64; 5]],
+    side_mask: &mut u64,
+) -> ([u64; 5], [u64; 5], [u64; 5]) {
+    let mut hsum = [0u64; 5];
+    let mut dsum = [0u64; 5];
+    let mut off = [0u64; 5];
+    let mut mask = *side_mask;
+    while *r_idx < nr && tb[*p_off] as usize == side && tb[*p_off + 1] == g_lo {
+        let win = tb[*p_off + 2];
+        let g = accum_win_runs(tb, nr, side, g_lo, win, hi, publics, r_idx, p_off, &mut dsum, &mut off);
+        acc_add_raw(&mut hsum, &g);
+        let m = reduce5(&g).mul_raw(low);
+        acc_add_raw(&mut scratch[win as usize], &m);
+        mask |= 1u64 << (win as u32);
+    }
+    *side_mask = mask;
+    (hsum, dsum, off)
+}
+
+#[inline(always)]
+fn accum_side_runs(
+    tb: &[u8],
+    nr: usize,
+    tag_base: u64,
+    side: usize,
+    hi: &[F],
+    lo: &[F],
+    publics: &[u8],
+    r_idx: &mut usize,
+    p_off: &mut usize,
+    scratch: &mut [[u64; 5]],
+) -> (F, F, u64) {
+    let mut wt_dot = DenseDot::new();
+    let mut tag_dot = DenseDot::new();
+    let mut side_mask = 0u64;
+    while *r_idx < nr && tb[*p_off] as usize == side {
+        let g_lo = tb[*p_off + 1];
+        let low = lo[g_lo as usize];
+        let (hsum, dsum, off) =
+            accum_group_runs(tb, nr, side, g_lo, hi, low, publics, r_idx, p_off, scratch, &mut side_mask);
+        let asum = [hsum[0] - off[0], hsum[1] - off[1], hsum[2] - off[2], hsum[3] - off[3], hsum[4] - off[4]];
+        let tag_sum = Quintic([
+            red_u64(fold_m31(hsum[0]) * tag_base + dsum[0]),
+            red_u64(fold_m31(hsum[1]) * tag_base + dsum[1]),
+            red_u64(fold_m31(hsum[2]) * tag_base + dsum[2]),
+            red_u64(fold_m31(hsum[3]) * tag_base + dsum[3]),
+            red_u64(fold_m31(hsum[4]) * tag_base + dsum[4]),
+        ]);
+        dot_push(&mut tag_dot, low, tag_sum);
+        dot_push(&mut wt_dot, low, reduce5(&asum));
+    }
+    (wt_dot.finish(), tag_dot.finish(), side_mask)
 }
 
 /// Version-2 side sums over the run encoding. Inside a run the loop adds the
@@ -228,107 +450,13 @@ fn side_sums_runs(
     let mut p = t.entries_at;
     let mut r = 0usize;
     let mut side = 0usize;
+    let mut coeff = [F::ZERO; 64];
     while side < n_sides {
-        let mut wt_dot = DenseDot::new();
-        let mut tag_dot = DenseDot::new();
-        let mut side_mask = 0u64;
-        while r < nr && tb[p] as usize == side {
-            let g_lo = tb[p + 1];
-            let mut hsum = [0u64; 5];
-            let mut dsum = [0u64; 5];
-            // Row sums of the runs whose condition fails; the weight sum of
-            // the group is `hsum - off` (every run's sum is in `hsum`).
-            let mut off = [0u64; 5];
-            while r < nr && tb[p] as usize == side && tb[p + 1] == g_lo {
-                let win = tb[p + 2];
-                let (mut r0, mut r1, mut r2, mut r3, mut r4) = (0u64, 0u64, 0u64, 0u64, 0u64);
-                while r < nr && tb[p] as usize == side && tb[p + 1] == g_lo && tb[p + 2] == win {
-                    let cond = tb[p + 3];
-                    let cp = rd_u16(tb, p + 4) as usize;
-                    let count = rd_u16(tb, p + 6) as usize;
-                    p += RUN_BYTES;
-                    let run = &tb[p..p + RUN_ENTRY_BYTES * count];
-                    p += RUN_ENTRY_BYTES * count;
-                    let before = [r0, r1, r2, r3, r4];
-                    let (mut d0, mut d1, mut d2, mut d3, mut d4) = (dsum[0], dsum[1], dsum[2], dsum[3], dsum[4]);
-                    for c in run.chunks_exact(RUN_ENTRY_BYTES) {
-                        let block = u16::from_le_bytes([c[0], c[1]]) as usize;
-                        let delta = u32::from_le_bytes([c[2], c[3], c[4], c[5]]) as u64;
-                        let h = hi[block].0;
-                        let (h0, h1, h2, h3, h4) = (h[0] as u64, h[1] as u64, h[2] as u64, h[3] as u64, h[4] as u64);
-                        r0 += h0;
-                        r1 += h1;
-                        r2 += h2;
-                        r3 += h3;
-                        r4 += h4;
-                        d0 += h0 * delta;
-                        d1 += h1 * delta;
-                        d2 += h2 * delta;
-                        d3 += h3 * delta;
-                        d4 += h4 * delta;
-                    }
-                    dsum = [d0, d1, d2, d3, d4];
-                    if cond != COND_ALWAYS {
-                        let bit = rd_u32(publics, 4 * cp);
-                        if (bit == 1) != (cond == COND_SET) {
-                            off[0] += r0 - before[0];
-                            off[1] += r1 - before[1];
-                            off[2] += r2 - before[2];
-                            off[3] += r3 - before[3];
-                            off[4] += r4 - before[4];
-                        }
-                    }
-                    r += 1;
-                }
-                let g = [r0, r1, r2, r3, r4];
-                acc_add_raw(&mut hsum, &g);
-                let m = reduce5(&g).mul_raw(lo[g_lo as usize]);
-                acc_add_raw(&mut scratch[win as usize], &m);
-                side_mask |= 1u64 << (win as u32);
-            }
-            let asum = [hsum[0] - off[0], hsum[1] - off[1], hsum[2] - off[2], hsum[3] - off[3], hsum[4] - off[4]];
-            let low = lo[g_lo as usize];
-            let tag_sum = Quintic([
-                red_u64(fold_m31(hsum[0]) * tag_base + dsum[0]),
-                red_u64(fold_m31(hsum[1]) * tag_base + dsum[1]),
-                red_u64(fold_m31(hsum[2]) * tag_base + dsum[2]),
-                red_u64(fold_m31(hsum[3]) * tag_base + dsum[3]),
-                red_u64(fold_m31(hsum[4]) * tag_base + dsum[4]),
-            ]);
-            tag_dot.push(low, tag_sum);
-            wt_dot.push(low, reduce5(&asum));
-        }
-        out.w[side] = wt_dot.finish();
-        let tag_acc = tag_dot.finish();
-        // Reduce each used window sum once (in place), then one dot product
-        // over the used windows per challenge.
-        let mut w = 0usize;
-        while w < nw {
-            if (side_mask >> (w as u32)) & 1 == 1 {
-                let f = reduce5(&scratch[w]).0;
-                scratch[w] = [f[0] as u64, f[1] as u64, f[2] as u64, f[3] as u64, f[4] as u64];
-            }
-            w += 1;
-        }
-        let mut j = 0usize;
-        while j < k {
-            let mut d = DenseDot::new();
-            let mut w = 0usize;
-            while w < nw {
-                if (side_mask >> (w as u32)) & 1 == 1 {
-                    let s = &scratch[w];
-                    d.push(Quintic([s[0] as u32, s[1] as u32, s[2] as u32, s[3] as u32, s[4] as u32]), wins[j * 64 + w]);
-                }
-                w += 1;
-            }
-            out.v[side * 4 + j] = tag_acc.add(d.finish());
-            j += 1;
-        }
-        let mut w = 0usize;
-        while w < nw {
-            scratch[w] = [0u64; 5];
-            w += 1;
-        }
+        let (wt, tag_acc, side_mask) =
+            accum_side_runs(tb, nr, tag_base, side, hi, lo, publics, &mut r, &mut p, scratch);
+        out.w[side] = wt;
+        reduce_side_windows(nw, 0, side_mask, scratch, &mut coeff);
+        fill_side_challenges(nw, k, side, side_mask, &coeff, wins, tag_acc, &mut out.v);
         side += 1;
     }
     out

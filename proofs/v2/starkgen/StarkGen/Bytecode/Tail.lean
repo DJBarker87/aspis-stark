@@ -30,9 +30,10 @@ theorem tail_shape (h : s9 d = true) (ht : d.tables.length ≠ 0) :
       TailOk lr m m2 na c hc ∧ (body d).all noSum = true ∧
       ((body d).reverse.takeWhile noLookup).all
         (fun i => disjointL (writes i) (operands lr)) = true := by
-  simp only [s9, ht, ite_false] at h
+  have h := (Bool.and_eq_true _ _ |>.mp h).1
+  simp only [tailOk, ht, ite_false] at h
   split at h
-  · rename_i high low act h₁ h₂ tbl z col m i m2 m' na one act' c m2' na' m'' hc m2'' h₂' h₁' s c' hc' s' hl hd
+  · rename_i high low act h₁ h₂ tbl z col sep m i m2 m' na one act' c m2' na' m'' hc m2'' h₂' h₁' s c' hc' s' hl hd
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hs, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩,
       rfl⟩, rfl⟩, hu⟩, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, hp⟩ := h

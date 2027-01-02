@@ -6,7 +6,7 @@
 //! solmath-fields; the constant tables are data.
 
 use crate::field::*;
-use crate::format::{rd_u32, rd_u8, POSEIDON_RC_EXT, POSEIDON_RC_INT};
+use crate::format::{rd_u32, POSEIDON_RC_EXT, POSEIDON_RC_INT};
 
 /// Byte offsets of the Poseidon2 parameter tables inside the description.
 #[derive(Clone, Copy)]
@@ -15,43 +15,25 @@ pub struct PoseidonParams<'a> {
     pub at: usize,
 }
 
-impl<'a> PoseidonParams<'a> {
-    #[inline(always)]
-    fn initial(&self, round: usize, lane: usize) -> u32 {
-        rd_u32(self.b, self.at + 4 * (24 * round + lane))
-    }
-    #[inline(always)]
-    fn fin(&self, round: usize, lane: usize) -> u32 {
-        rd_u32(self.b, self.at + 4 * (POSEIDON_RC_EXT + 24 * round + lane))
-    }
-    #[inline(always)]
-    fn internal(&self, i: usize) -> u32 {
-        rd_u32(self.b, self.at + 4 * (2 * POSEIDON_RC_EXT + i))
-    }
-    #[inline(always)]
-    fn shift(&self, i: usize) -> u32 {
-        rd_u8(self.b, self.at + 4 * (2 * POSEIDON_RC_EXT + POSEIDON_RC_INT) + i) as u32
-    }
+#[inline(always)]
+fn rc_internal(b: &[u8], at: usize, i: usize) -> u32 {
+    rd_u32(b, at + 4 * (2 * POSEIDON_RC_EXT + i))
 }
 
 #[inline(never)]
 pub fn external_linear(state: &mut [F; 24]) {
     // Each raw entry is at most 7 (P - 1) and each column sum at most 42 (P - 1).
-    let mut raw = [[0u64; 5]; 24];
-    let mut sums = [[0u64; 5]; 4];
-    let mut g = 0usize;
-    while g < 6 {
-        let s = 4 * g;
-        let i0 = state[s].0;
-        let i1 = state[s + 1].0;
-        let i2 = state[s + 2].0;
-        let i3 = state[s + 3].0;
-        let mut l = 0usize;
-        while l < 5 {
-            let a = i0[l] as u64;
-            let b = i1[l] as u64;
-            let c = i2[l] as u64;
-            let d = i3[l] as u64;
+    let mut tmp = [0u64; 24];
+    let mut l = 0usize;
+    while l < 5 {
+        let (mut s0, mut s1, mut s2, mut s3) = (0u64, 0u64, 0u64, 0u64);
+        let mut g = 0usize;
+        while g < 6 {
+            let s = 4 * g;
+            let a = state[s].0[l] as u64;
+            let b = state[s + 1].0[l] as u64;
+            let c = state[s + 2].0[l] as u64;
+            let d = state[s + 3].0[l] as u64;
             let t01 = a + b;
             let t23 = c + d;
             let t0123 = t01 + t23;
@@ -61,69 +43,71 @@ pub fn external_linear(state: &mut [F; 24]) {
             let r1 = t01123 + 2 * c;
             let r2 = t01233 + t23;
             let r3 = t01233 + 2 * a;
-            raw[s][l] = r0;
-            raw[s + 1][l] = r1;
-            raw[s + 2][l] = r2;
-            raw[s + 3][l] = r3;
-            sums[0][l] += r0;
-            sums[1][l] += r1;
-            sums[2][l] += r2;
-            sums[3][l] += r3;
-            l += 1;
+            tmp[s] = r0;
+            tmp[s + 1] = r1;
+            tmp[s + 2] = r2;
+            tmp[s + 3] = r3;
+            s0 += r0;
+            s1 += r1;
+            s2 += r2;
+            s3 += r3;
+            g += 1;
         }
-        g += 1;
-    }
-    let mut idx = 0usize;
-    while idx < 24 {
-        let c = idx & 3;
-        let r = raw[idx];
-        let sc = sums[c];
-        state[idx] = Quintic([
-            red1(r[0] + sc[0]),
-            red1(r[1] + sc[1]),
-            red1(r[2] + sc[2]),
-            red1(r[3] + sc[3]),
-            red1(r[4] + sc[4]),
-        ]);
-        idx += 1;
+        let mut g = 0usize;
+        while g < 6 {
+            let s = 4 * g;
+            state[s].0[l] = red1(tmp[s] + s0);
+            state[s + 1].0[l] = red1(tmp[s + 1] + s1);
+            state[s + 2].0[l] = red1(tmp[s + 2] + s2);
+            state[s + 3].0[l] = red1(tmp[s + 3] + s3);
+            g += 1;
+        }
+        l += 1;
     }
 }
 
 #[inline(never)]
-pub fn internal_linear(state: &mut [F; 24], pp: &PoseidonParams) {
-    let mut sums = [0u64; 5];
+fn internal_linear_raw(state: &mut [F; 24], b: &[u8], at: usize) {
+    let (mut s0, mut s1, mut s2, mut s3, mut s4) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut lane = 0usize;
     while lane < 24 {
         let x = state[lane].0;
-        sums[0] += x[0] as u64;
-        sums[1] += x[1] as u64;
-        sums[2] += x[2] as u64;
-        sums[3] += x[3] as u64;
-        sums[4] += x[4] as u64;
+        s0 += x[0] as u64;
+        s1 += x[1] as u64;
+        s2 += x[2] as u64;
+        s3 += x[3] as u64;
+        s4 += x[4] as u64;
         lane += 1;
     }
-    let s0 = state[0].0;
+    let st0 = state[0].0;
     state[0] = Quintic([
-        red1(sums[0] + 2 * P_U64 - 2 * (s0[0] as u64)),
-        red1(sums[1] + 2 * P_U64 - 2 * (s0[1] as u64)),
-        red1(sums[2] + 2 * P_U64 - 2 * (s0[2] as u64)),
-        red1(sums[3] + 2 * P_U64 - 2 * (s0[3] as u64)),
-        red1(sums[4] + 2 * P_U64 - 2 * (s0[4] as u64)),
+        red1(s0 + 2 * P_U64 - 2 * (st0[0] as u64)),
+        red1(s1 + 2 * P_U64 - 2 * (st0[1] as u64)),
+        red1(s2 + 2 * P_U64 - 2 * (st0[2] as u64)),
+        red1(s3 + 2 * P_U64 - 2 * (st0[3] as u64)),
+        red1(s4 + 2 * P_U64 - 2 * (st0[4] as u64)),
     ]);
     // A shift of at most 32 keeps sums + (cur << sh) below 24 (P - 1) + (P - 1) 2^32 < 2^64.
+    let shift_off = at + 4 * (2 * POSEIDON_RC_EXT + POSEIDON_RC_INT);
+    let shifts = &b[shift_off..shift_off + 23];
     let mut lane = 1usize;
     while lane < 24 {
-        let sh = pp.shift(lane - 1);
+        let sh = shifts[lane - 1] as u32;
         let cur = state[lane].0;
         state[lane] = Quintic([
-            red1(sums[0] + ((cur[0] as u64) << sh)),
-            red1(sums[1] + ((cur[1] as u64) << sh)),
-            red1(sums[2] + ((cur[2] as u64) << sh)),
-            red1(sums[3] + ((cur[3] as u64) << sh)),
-            red1(sums[4] + ((cur[4] as u64) << sh)),
+            red1(s0 + ((cur[0] as u64) << sh)),
+            red1(s1 + ((cur[1] as u64) << sh)),
+            red1(s2 + ((cur[2] as u64) << sh)),
+            red1(s3 + ((cur[3] as u64) << sh)),
+            red1(s4 + ((cur[4] as u64) << sh)),
         ]);
         lane += 1;
     }
+}
+
+#[inline(always)]
+pub fn internal_linear(state: &mut [F; 24], pp: &PoseidonParams) {
+    internal_linear_raw(state, pp.b, pp.at);
 }
 
 #[inline(never)]
@@ -139,7 +123,7 @@ fn packed6(st: &[F; 24]) -> [F; 6] {
 }
 
 #[inline(never)]
-fn eval_leading(z: &[F; 24], x: &[F; 24], rate: usize, pp: &PoseidonParams) -> [F; 6] {
+fn eval_leading(z: &[F; 24], x: &[F; 24], rate: usize, b: &[u8], at: usize) -> [F; 6] {
     let mut st = *z;
     let mut lane = 0usize;
     while lane < rate {
@@ -147,15 +131,23 @@ fn eval_leading(z: &[F; 24], x: &[F; 24], rate: usize, pp: &PoseidonParams) -> [
         lane += 1;
     }
     external_linear(&mut st);
+    let mut rc0 = &b[at..at + 96];
     let mut lane = 0usize;
     while lane < 24 {
-        st[lane] = st[lane].add_m31(pp.initial(0, lane)).pow5();
+        let (w, next) = rc0.split_at(4);
+        rc0 = next;
+        let c = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        st[lane] = st[lane].add_m31(c).pow5();
         lane += 1;
     }
     external_linear(&mut st);
+    let mut rc1 = &b[at + 96..at + 192];
     let mut lane = 0usize;
     while lane < 24 {
-        st[lane] = st[lane].add_m31(pp.initial(1, lane)).pow5();
+        let (w, next) = rc1.split_at(4);
+        rc1 = next;
+        let c = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        st[lane] = st[lane].add_m31(c).pow5();
         lane += 1;
     }
     external_linear(&mut st);
@@ -177,17 +169,42 @@ fn add_dot3(base: F, w: &[F; 3], c0: u32, c1: u32, c2: u32) -> F {
 }
 
 #[inline(never)]
-fn eval_full(z: &[F; 24], w: [F; 3], pp: &PoseidonParams) -> [F; 6] {
+fn eval_full(z: &[F; 24], w: [F; 3], b: &[u8], at: usize) -> [F; 6] {
     let mut st = *z;
+    let fin_base = at + 4 * POSEIDON_RC_EXT;
+    let mut r0 = &b[at + 192..at + 288];
+    let mut r1 = &b[fin_base..fin_base + 96];
+    let mut r2 = &b[fin_base + 192..fin_base + 288];
     let mut lane = 0usize;
     while lane < 24 {
-        st[lane] = add_dot3(st[lane], &w, pp.initial(2, lane), pp.fin(0, lane), pp.fin(2, lane)).pow5();
+        let (w0, n0) = r0.split_at(4);
+        let (w1, n1) = r1.split_at(4);
+        let (w2, n2) = r2.split_at(4);
+        r0 = n0;
+        r1 = n1;
+        r2 = n2;
+        let c0 = u32::from_le_bytes([w0[0], w0[1], w0[2], w0[3]]);
+        let c1 = u32::from_le_bytes([w1[0], w1[1], w1[2], w1[3]]);
+        let c2 = u32::from_le_bytes([w2[0], w2[1], w2[2], w2[3]]);
+        st[lane] = add_dot3(st[lane], &w, c0, c1, c2).pow5();
         lane += 1;
     }
     external_linear(&mut st);
+    let mut r0 = &b[at + 288..at + 384];
+    let mut r1 = &b[fin_base + 96..fin_base + 192];
+    let mut r2 = &b[fin_base + 288..fin_base + 384];
     let mut lane = 0usize;
     while lane < 24 {
-        st[lane] = add_dot3(st[lane], &w, pp.initial(3, lane), pp.fin(1, lane), pp.fin(3, lane)).pow5();
+        let (w0, n0) = r0.split_at(4);
+        let (w1, n1) = r1.split_at(4);
+        let (w2, n2) = r2.split_at(4);
+        r0 = n0;
+        r1 = n1;
+        r2 = n2;
+        let c0 = u32::from_le_bytes([w0[0], w0[1], w0[2], w0[3]]);
+        let c1 = u32::from_le_bytes([w1[0], w1[1], w1[2], w1[3]]);
+        let c2 = u32::from_le_bytes([w2[0], w2[1], w2[2], w2[3]]);
+        st[lane] = add_dot3(st[lane], &w, c0, c1, c2).pow5();
         lane += 1;
     }
     external_linear(&mut st);
@@ -212,47 +229,41 @@ fn dot_const(w: &[F], c: &[u32]) -> F {
 }
 
 #[inline(never)]
-fn eval_quad(z: &[F; 24], u: &[F; 3], w: &[F; 4], pp: &PoseidonParams) -> ([F; 6], F) {
-    let q0 = dot_const(w, &[pp.internal(0), pp.internal(4), pp.internal(8), pp.internal(12)]);
-    let q1 = dot_const(w, &[pp.internal(1), pp.internal(5), pp.internal(9), pp.internal(13)]);
-    let q2 = dot_const(w, &[pp.internal(2), pp.internal(6), pp.internal(10), pp.internal(14)]);
-    let q3 = dot_const(w, &[pp.internal(3), pp.internal(7), pp.internal(11), pp.internal(15)]);
+fn add_pow5(a: F, b: F) -> F {
+    a.add(b).pow5()
+}
+
+#[inline(never)]
+fn eval_quad(z: &[F; 24], u: &[F; 3], w: &[F; 4], b: &[u8], at: usize) -> ([F; 6], F) {
+    let q0 = dot_const(w, &[rc_internal(b, at, 0), rc_internal(b, at, 4), rc_internal(b, at, 8), rc_internal(b, at, 12)]);
+    let q1 = dot_const(w, &[rc_internal(b, at, 1), rc_internal(b, at, 5), rc_internal(b, at, 9), rc_internal(b, at, 13)]);
+    let q2 = dot_const(w, &[rc_internal(b, at, 2), rc_internal(b, at, 6), rc_internal(b, at, 10), rc_internal(b, at, 14)]);
+    let q3 = dot_const(w, &[rc_internal(b, at, 3), rc_internal(b, at, 7), rc_internal(b, at, 11), rc_internal(b, at, 15)]);
     let mut st = *z;
-    st[0] = st[0].add(q0).pow5();
-    internal_linear(&mut st, pp);
+    st[0] = add_pow5(st[0], q0);
+    internal_linear_raw(&mut st, b, at);
     let r1 = u[0].sub(st[0]);
-    st[0] = u[0].add(q1).pow5();
-    internal_linear(&mut st, pp);
+    st[0] = add_pow5(u[0], q1);
+    internal_linear_raw(&mut st, b, at);
     let r2 = u[1].sub(st[0]);
-    st[0] = u[1].add(q2).pow5();
-    internal_linear(&mut st, pp);
+    st[0] = add_pow5(u[1], q2);
+    internal_linear_raw(&mut st, b, at);
     let r3 = u[2].sub(st[0]);
-    st[0] = u[2].add(q3).pow5();
-    internal_linear(&mut st, pp);
+    st[0] = add_pow5(u[2], q3);
+    internal_linear_raw(&mut st, b, at);
     (packed6(&st), pack_base4(&[r1, r2, r3, F::ZERO]))
 }
 
 #[inline(never)]
-fn eval_double(z: &[F; 24], w: &[F; 3], pp: &PoseidonParams) -> [F; 6] {
-    let e = dot_const(w, &[pp.internal(16), pp.internal(18), pp.internal(20)]);
-    let o = dot_const(w, &[pp.internal(17), pp.internal(19), pp.internal(21)]);
+fn eval_double(z: &[F; 24], w: &[F; 3], b: &[u8], at: usize) -> [F; 6] {
+    let e = dot_const(w, &[rc_internal(b, at, 16), rc_internal(b, at, 18), rc_internal(b, at, 20)]);
+    let o = dot_const(w, &[rc_internal(b, at, 17), rc_internal(b, at, 19), rc_internal(b, at, 21)]);
     let mut st = *z;
-    st[0] = st[0].add(e).pow5();
-    internal_linear(&mut st, pp);
-    st[0] = st[0].add(o).pow5();
-    internal_linear(&mut st, pp);
+    st[0] = add_pow5(st[0], e);
+    internal_linear_raw(&mut st, b, at);
+    st[0] = add_pow5(st[0], o);
+    internal_linear_raw(&mut st, b, at);
     packed6(&st)
-}
-
-/// Sum of four products with one reduction per limb.
-#[inline(always)]
-fn sum_products4(x: [F; 4], y: [F; 4]) -> F {
-    let mut d = DenseDot::new();
-    d.push(x[0], y[0]);
-    d.push(x[1], y[1]);
-    d.push(x[2], y[2]);
-    d.push(x[3], y[3]);
-    d.finish()
 }
 
 /// Inputs of one `POS2` evaluation, copied out of the register file.
@@ -266,31 +277,40 @@ pub struct Pos2In {
 }
 
 #[inline(never)]
-pub fn pos2(inp: &Pos2In, rate: usize, pp: &PoseidonParams) -> [F; 7] {
+fn pos2_raw(inp: &Pos2In, rate: usize, b: &[u8], at: usize) -> [F; 7] {
     let loc = &inp.loc;
     let w_lead = loc[0];
     let w_full = loc[1].add(loc[9]).add(loc[10]);
     let w_quad = loc[2].add(loc[3]).add(loc[4]).add(loc[5]);
     let w_dbl = loc[6].add(loc[7]).add(loc[8]);
 
-    let leading = eval_leading(&inp.z, &inp.x, rate, pp);
-    let full = eval_full(&inp.z, [loc[1], loc[9], loc[10]], pp);
-    let (quad, quad_aux) = eval_quad(&inp.z, &inp.u, &[loc[2], loc[3], loc[4], loc[5]], pp);
-    let dbl = eval_double(&inp.z, &[loc[6], loc[7], loc[8]], pp);
+    let leading = eval_leading(&inp.z, &inp.x, rate, b, at);
+    let full = eval_full(&inp.z, [loc[1], loc[9], loc[10]], b, at);
+    let (quad, quad_aux) = eval_quad(&inp.z, &inp.u, &[loc[2], loc[3], loc[4], loc[5]], b, at);
+    let dbl = eval_double(&inp.z, &[loc[6], loc[7], loc[8]], b, at);
 
-    let weights = [w_lead, w_full, w_quad, w_dbl];
+    let p_lead = Prepared::new(w_lead);
+    let p_full = Prepared::new(w_full);
+    let p_quad = Prepared::new(w_quad);
+    let p_dbl = Prepared::new(w_dbl);
     let blk = Prepared::new(inp.blk);
     let mut out = [F::ZERO; 7];
     let mut g = 0usize;
     while g < 6 {
         let s = 4 * g;
         let target = pack_base4(&inp.s[s..s + 4]);
-        out[g] = blk.mul(sum_products4(
-            weights,
-            [target.sub(leading[g]), target.sub(full[g]), target.sub(quad[g]), target.sub(dbl[g])],
-        ));
+        let acc = p_dbl.mul(target.sub(dbl[g]));
+        let acc = p_quad.mul_add(target.sub(quad[g]), acc);
+        let acc = p_full.mul_add(target.sub(full[g]), acc);
+        let acc = p_lead.mul_add(target.sub(leading[g]), acc);
+        out[g] = blk.mul(acc);
         g += 1;
     }
     out[6] = blk.mul(w_quad.mul(quad_aux));
     out
+}
+
+#[inline(always)]
+pub fn pos2(inp: &Pos2In, rate: usize, pp: &PoseidonParams) -> [F; 7] {
+    pos2_raw(inp, rate, pp.b, pp.at)
 }

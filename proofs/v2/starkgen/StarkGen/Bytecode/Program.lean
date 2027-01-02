@@ -1,3 +1,4 @@
+import StarkGen.Bytecode.ActiveGate
 import StarkGen.Bytecode.Instruction
 
 open Finset
@@ -123,35 +124,33 @@ theorem degree_le (hv : validOk d = true) (i : Fin d.shape.n) :
     (Or.inl (List.mem_map.mpr ⟨_,List.mem_range.mpr i.isLt,rfl⟩))).trans hd)
 
 include hv in
-theorem result_degree (h11 : s11 d = true) (tr : IOP.Trace (cfgOf d) E)
+theorem raw_degree (h11 : s11 d = true) (tr : IOP.Trace (cfgOf d) E)
     (r : Fin d.shape.n → E) :
-    Slice d.protocol.sumcheckDegree (fun t => result d (inputs pub bit ξ ch tr r i t)) := by
+    Slice (max ((walk d).cdeg i.val + 1) ((walk d).sdeg i.val)) (fun t =>
+      eqZeta d (inputs pub bit ξ ch tr r i t) *
+        combine (ch d.protocol.thetaIndex) (run d (inputs pub bit ξ ch tr r i t)).cs +
+        (run d (inputs pub bit ξ ch tr r i t)).ss.sum) := by
   let c := fun t => claimsOf d tr (Function.update r i t)
   let a := fun t j => if h : j < d.shape.n then Function.update r i t ⟨j,h⟩ else 0
   have h := program_degree pub bit ξ ch i c a hv (claim_degree tr r i) (selector_degree r i)
     (ch d.protocol.thetaIndex)
   simp only [s11, List.all_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq] at h11
   obtain ⟨h1,h2⟩ := h11 i.val i.isLt
-  let m := max ((walk d).cdeg i.val + 1) ((walk d).sdeg i.val)
-  have raw : Slice m (fun t =>
-      eqZeta d (inputs pub bit ξ ch tr r i t) *
-        combine (ch d.protocol.thetaIndex) (run d (inputs pub bit ξ ch tr r i t)).cs +
-        (run d (inputs pub bit ξ ch tr r i t)).ss.sum) :=
-    (((eqZeta_degree pub bit ξ ch i c r).mul (h.cs h1)).mono
+  exact (((eqZeta_degree pub bit ξ ch i c r).mul (h.cs h1)).mono
       (by rw [Nat.add_comm]; exact le_max_left _ _)).add ((h.ss h2).mono (le_max_right _ _))
+
+include hv in
+theorem result_degree (h11 : s11 d = true) (tr : IOP.Trace (cfgOf d) E)
+    (r : Fin d.shape.n → E) :
+    Slice d.protocol.sumcheckDegree (fun t => result d (inputs pub bit ξ ch tr r i t)) := by
+  have raw := raw_degree pub bit ξ ch i hv h11 tr r
   have hd := degree_le hv i
-  unfold result gated
   by_cases b : d.masked = true
-  · simp only [b,ite_true]
-    have hn : 0 < d.shape.n := Nat.zero_lt_of_lt i.isLt
-    let k : Fin d.shape.n := ⟨0,hn⟩
-    have hg : Slice (gateDegree d i.val)
-        (fun t => 1 - (inputs pub bit ξ ch tr r i t).alpha 0) := by
-      simp only [gateDegree,b,true_and,inputs,termEnv,hn,dite_true]
-      apply (Slice.const _).sub
-      simpa only [Fin.ext_iff,k] using point_degree r i k
+  · have hg := run_degree _ (valid_rows hv b) r i (gateDegree d i.val)
+      (fun h => by simp [gateDegree,b,h])
+    simp only [result,b,ite_true,inputs,termEnv,Fin.isLt,dite_true,Fin.eta]
     exact (hg.mul raw).mono (by rw [Nat.add_comm]; exact hd)
-  · simp only [b,ite_false]
+  · simp only [result,b,ite_false]
     exact raw.mono ((Nat.le_add_right _ _).trans hd)
 
 #print axioms program_degree

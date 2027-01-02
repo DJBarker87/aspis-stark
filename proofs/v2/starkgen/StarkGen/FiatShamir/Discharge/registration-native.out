@@ -1,0 +1,30 @@
+fibonacci 327 Ok(Info { n_emit: 5, n_sum: 0, degree: 12, cu_ceiling: 16620 })
+ceiling 610859
+129 true
+chain 2275 Ok(Info { n_emit: 25, n_sum: 0, degree: 27, cu_ceiling: 135048 })
+ceiling 974815
+129 true
+payment.v1 9260 Ok(Info { n_emit: 33, n_sum: 1, degree: 27, cu_ceiling: 399937 })
+ceiling 1224010
+129 true
+payment.v2 8967 Ok(Info { n_emit: 33, n_sum: 1, degree: 27, cu_ceiling: 359938 })
+ceiling 1183937
+129 true
+preimage 1443 Ok(Info { n_emit: 11, n_sum: 0, degree: 28, cu_ceiling: 122759 })
+ceiling 1045087
+129 true
+range_check 3367 Ok(Info { n_emit: 14, n_sum: 0, degree: 28, cu_ceiling: 164518 })
+ceiling 1154289
+129 true
+claim 2761 Ok(Info { n_emit: 15, n_sum: 1, degree: 28, cu_ceiling: 174228 })
+ceiling 1139822
+129 true
+allowlist 2367 Ok(Info { n_emit: 13, n_sum: 0, degree: 28, cu_ceiling: 147569 })
+ceiling 1070128
+129 true
+maximum 27949 Ok(Info { n_emit: 1024, n_sum: 1, degree: 34, cu_ceiling: 443535 })
+ceiling 43883545
+129 false
+small 326 Ok(Info { n_emit: 5, n_sum: 0, degree: 10, cu_ceiling: 15150 })
+ceiling 841616
+129 false

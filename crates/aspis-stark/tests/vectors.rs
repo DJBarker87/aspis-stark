@@ -9,7 +9,10 @@
 
 use aspis_stark::config::MAX_DIGITS;
 use aspis_stark::field::F;
-use aspis_stark::{verify, AirBinding, Config, ConstraintEvaluator, Digest32, Error, EvalError, NoZk, RowOffset, ZkLayout};
+use aspis_stark::{
+    verify, verify_flat, AirBinding, Config, ConstraintEvaluator, Digest32, Error, EvalError, FlatEvaluator, NoZk,
+    RowOffset, ZkLayout,
+};
 use sha2::{Digest as _, Sha256};
 
 #[derive(Clone, Copy)]
@@ -56,6 +59,39 @@ impl ConstraintEvaluator for Fib {
         let n = cfg.log_rows as usize;
         let cols = cfg.cols();
         let pubs: Vec<u8> = public.concat();
+        if pubs.len() != 12 || claims.len() != 2 * cols || point.len() != n || ch.len() < n + 5 {
+            return Err(EvalError);
+        }
+        let p = |i: usize| lift(u32::from_le_bytes(pubs[4 * i..4 * i + 4].try_into().unwrap()));
+        let (a, b, a1, b1) = (claims[0], claims[1], claims[cols], claims[cols + 1]);
+        let first = rowsel(point, n, 0);
+        let last = rowsel(point, n, (1u32 << n) - 1);
+        let not_last = F::ONE.sub(last);
+        let c = [
+            not_last.mul(a1.sub(b)),
+            not_last.mul(b1.sub(a.add(b))),
+            first.mul(a.sub(p(0))),
+            first.mul(b.sub(p(1))),
+            last.mul(b.sub(p(2))),
+        ];
+        let theta = ch[4];
+        let mut comp = F::ZERO;
+        for i in (0..5).rev() {
+            comp = comp.mul(theta).add(c[i]);
+        }
+        Ok(eq_poly(&ch[5..5 + n], point).mul(comp))
+    }
+}
+
+struct FibFlat {
+    n: usize,
+    cols: usize,
+}
+
+impl FlatEvaluator for FibFlat {
+    fn evaluate_flat(&self, pubs: &[u8], claims: &[F], point: &[F], ch: &[F]) -> Result<F, EvalError> {
+        let n = self.n;
+        let cols = self.cols;
         if pubs.len() != 12 || claims.len() != 2 * cols || point.len() != n || ch.len() < n + 5 {
             return Err(EvalError);
         }
@@ -138,22 +174,39 @@ fn honest_proofs_accepted() {
     for (name, v) in vectors() {
         assert_eq!(verify(&v.cfg, &[&v.public], &v.proof, &Fib, &NoZk, Sha), Ok(()), "{name}");
         assert_eq!(verify(&v.cfg, &[&v.public[..4], &v.public[4..]], &v.proof, &Fib, &NoZk, Sha), Ok(()), "{name} split");
+        let meta = v.cfg.meta();
+        let flat = FibFlat { n: meta.log_rows as usize, cols: meta.cols() };
+        assert_eq!(
+            verify_flat(&meta, v.cfg.seed_domain, v.cfg.opening_domain, &v.public, &v.proof, &flat, &NoZk, Sha),
+            Ok(()),
+            "{name} flat"
+        );
     }
 }
 
 #[test]
 fn wrong_statement_or_binding_rejected() {
     for (name, v) in vectors() {
+        let flat = FibFlat { n: v.cfg.log_rows as usize, cols: v.cfg.cols() };
         // Another final value.
         let mut p = v.public.clone();
         p[8] ^= 1;
-        assert!(verify(&v.cfg, &[&p], &v.proof, &Fib, &NoZk, Sha).is_err(), "{name}: public");
+        let r_ref = verify(&v.cfg, &[&p], &v.proof, &Fib, &NoZk, Sha);
+        let r_flat = verify_flat(&v.cfg.meta(), v.cfg.seed_domain, v.cfg.opening_domain, &p, &v.proof, &flat, &NoZk, Sha);
+        assert!(r_ref.is_err(), "{name}: public");
+        assert_eq!(r_flat, r_ref, "{name}: public flat parity");
         // Another AIR hash, and the V2-style unbound seed.
         let mut cfg = v.cfg;
         cfg.air_binding = AirBinding::Hash([7; 32]);
-        assert!(verify(&cfg, &[&v.public], &v.proof, &Fib, &NoZk, Sha).is_err(), "{name}: air hash");
+        let r_ref = verify(&cfg, &[&v.public], &v.proof, &Fib, &NoZk, Sha);
+        let r_flat = verify_flat(&cfg.meta(), cfg.seed_domain, cfg.opening_domain, &v.public, &v.proof, &flat, &NoZk, Sha);
+        assert!(r_ref.is_err(), "{name}: air hash");
+        assert_eq!(r_flat, r_ref, "{name}: air hash flat parity");
         cfg.air_binding = AirBinding::None;
-        assert!(verify(&cfg, &[&v.public], &v.proof, &Fib, &NoZk, Sha).is_err(), "{name}: unbound");
+        let r_ref = verify(&cfg, &[&v.public], &v.proof, &Fib, &NoZk, Sha);
+        let r_flat = verify_flat(&cfg.meta(), cfg.seed_domain, cfg.opening_domain, &v.public, &v.proof, &flat, &NoZk, Sha);
+        assert!(r_ref.is_err(), "{name}: unbound");
+        assert_eq!(r_flat, r_ref, "{name}: unbound flat parity");
     }
 }
 
@@ -161,19 +214,33 @@ fn wrong_statement_or_binding_rejected() {
 fn mutations_rejected() {
     for (name, v) in vectors() {
         let len = v.proof.len();
+        let meta = v.cfg.meta();
+        let flat = FibFlat { n: meta.log_rows as usize, cols: meta.cols() };
         let mut rejected = 0;
         for k in 0..1500usize {
             let at = (k * 104_729) % len;
             let mut m = v.proof.clone();
             m[at] ^= 1 << (k % 8);
             let r = verify(&v.cfg, &[&v.public], &m, &Fib, &NoZk, Sha);
+            let rf = verify_flat(&meta, v.cfg.seed_domain, v.cfg.opening_domain, &v.public, &m, &flat, &NoZk, Sha);
             assert!(r.is_err(), "{name}: flip at {at} accepted");
+            assert_eq!(rf, r, "{name}: flat verdict diff at {at}");
             rejected += 1;
         }
         assert_eq!(rejected, 1500);
         // Truncated and extended proofs.
         assert_eq!(verify(&v.cfg, &[&v.public], &v.proof[..len - 1], &Fib, &NoZk, Sha), Err(Error::Parse), "{name}");
+        assert_eq!(
+            verify_flat(&meta, v.cfg.seed_domain, v.cfg.opening_domain, &v.public, &v.proof[..len - 1], &flat, &NoZk, Sha),
+            Err(Error::Parse),
+            "{name} flat trunc"
+        );
         let ext = [v.proof.as_slice(), &[0]].concat();
         assert_eq!(verify(&v.cfg, &[&v.public], &ext, &Fib, &NoZk, Sha), Err(Error::Parse), "{name}");
+        assert_eq!(
+            verify_flat(&meta, v.cfg.seed_domain, v.cfg.opening_domain, &v.public, &ext, &flat, &NoZk, Sha),
+            Err(Error::Parse),
+            "{name} flat ext"
+        );
     }
 }

@@ -10,6 +10,8 @@ description = "Generic prover for the aspis-stark parametrised Circle STARK veri
 default = []
 # Parallel `par_ranges` through rayon on wasm32 (needs atomics and shared memory).
 threads = ["dep:rayon"]
+# Sequential `par_ranges` on native targets (delegates to `par_ranges_seq` for formal extraction).
+serial = []
 
 [dependencies]
 aspis-stark = { path = "../aspis-stark" }

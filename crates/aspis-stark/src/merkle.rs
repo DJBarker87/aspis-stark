@@ -67,35 +67,37 @@ fn strict_order(ix: &[u32], n: usize) -> Result<(), Error> {
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 fn padding_check(nodes: &[u8], at: usize) -> Result<(), Error> {
     let mut rem = &nodes[at..];
+    let mut bad = 0u64;
+    while rem.len() >= 32 {
+        let (b, next) = rem.split_at(32);
+        rem = next;
+        let w0 = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let w1 = u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+        let w2 = u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+        let w3 = u64::from_le_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+        bad |= w0 | w1 | w2 | w3;
+    }
     while rem.len() >= 8 {
-        if u64::from_le_bytes([rem[0], rem[1], rem[2], rem[3], rem[4], rem[5], rem[6], rem[7]]) != 0 {
-            return Err(Error::Parse);
-        }
-        rem = &rem[8..];
+        let (b, next) = rem.split_at(8);
+        rem = next;
+        bad |= u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    }
+    if bad != 0 {
+        return Err(Error::Parse);
     }
     Ok(())
 }
 
 #[inline(always)]
 fn padding_pair_check(nodes0: &[u8], nodes1: &[u8], at: usize) -> Result<(), Error> {
-    let mut rem0 = &nodes0[at..];
-    let mut rem1 = &nodes1[at..];
-    while rem0.len() >= 8 {
-        let w0 = u64::from_le_bytes([rem0[0], rem0[1], rem0[2], rem0[3], rem0[4], rem0[5], rem0[6], rem0[7]]);
-        let w1 = u64::from_le_bytes([rem1[0], rem1[1], rem1[2], rem1[3], rem1[4], rem1[5], rem1[6], rem1[7]]);
-        if (w0 | w1) != 0 {
-            return Err(Error::Parse);
-        }
-        rem0 = &rem0[8..];
-        rem1 = &rem1[8..];
-    }
-    Ok(())
+    padding_check(nodes0, at)?;
+    padding_check(nodes1, at)
 }
 
-#[inline(always)]
+#[inline(never)]
 fn parent_level<H: Digest32>(
     hash: H,
     ix: &mut [u32],
@@ -106,6 +108,9 @@ fn parent_level<H: Digest32>(
     dst: &mut [PrefixedNode],
     nodes: &[u8],
 ) -> Option<(usize, usize)> {
+    let ix = &mut ix[..n];
+    let src = &src[..n];
+    let dst = &mut dst[..n];
     let nodes_len = nodes.len();
     let mut i = 0usize;
     let mut w = 0usize;
@@ -143,7 +148,7 @@ fn parent_level<H: Digest32>(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 fn parent_pair_level<H: Digest32>(
     hash: H,
     ix: &mut [u32],
@@ -157,7 +162,14 @@ fn parent_pair_level<H: Digest32>(
     dst1: &mut [PrefixedNode],
     nodes1: &[u8],
 ) -> Option<(usize, usize)> {
-    let nodes_len = nodes0.len();
+    let ix = &mut ix[..n];
+    let src0 = &src0[..n];
+    let dst0 = &mut dst0[..n];
+    let src1 = &src1[..n];
+    let dst1 = &mut dst1[..n];
+    let nodes_len = nodes0.len().min(nodes1.len());
+    let nodes0 = &nodes0[..nodes_len];
+    let nodes1 = &nodes1[..nodes_len];
     let mut i = 0usize;
     let mut w = 0usize;
     while i < n {
@@ -324,9 +336,49 @@ fn merged_keys(queries: &[u32]) -> Result<Vec<u64>, Error> {
     Ok(keys)
 }
 
+#[inline(always)]
+fn dedup_tree_leaves<H: Digest32>(
+    lay: &Layout,
+    proof: &[u8],
+    keys: &[u64],
+    tree: usize,
+    hash: H,
+    idx: &mut [u32],
+    buf_a: &mut [PrefixedNode],
+) -> Result<usize, Error> {
+    let nq = keys.len();
+    let mut dup = [0u8; 32];
+    let mut d = 0usize;
+    let mut ok = true;
+    let mut t = 0usize;
+    while t < nq && ok {
+        let key = keys[t];
+        t += 1;
+        let index = (key >> 8u32) as u32;
+        let qi = (key & 0xff) as usize;
+        let start = lay.off_openings + qi * lay.opening;
+        let q = &proof[start..start + lay.opening];
+        if d > 0 && idx[d - 1] == index {
+            batch_leaf_into(lay, hash, tree, q, &mut dup);
+            if &buf_a[d - 1].0[8..40] != &dup {
+                ok = false;
+            }
+        } else {
+            batch_leaf_into(lay, hash, tree, q, buf_a[d].digest_mut());
+            idx[d] = index;
+            d += 1;
+        }
+    }
+    if ok {
+        Ok(d)
+    } else {
+        Err(Error::Merkle)
+    }
+}
+
 #[inline(never)]
 fn merged_tree<H: Digest32>(
-    cfg: &Config,
+    levels: usize,
     lay: &Layout,
     proof: &[u8],
     keys: &[u64],
@@ -337,10 +389,27 @@ fn merged_tree<H: Digest32>(
     let nq = keys.len();
     let mut idx = filled(nq, 0u32)?;
     let mut buf_a = filled(nq, PrefixedNode::new_parent_prefixed())?;
+    let d = dedup_tree_leaves(lay, proof, keys, tree, hash, &mut idx, &mut buf_a)?;
+    let nodes = &proof[lay.slot_off[tree]..lay.slot_off[tree + 1]];
+    verify_parents_prefixed(hash, levels, root, &mut idx, &mut buf_a, d, nodes)
+}
+
+#[inline(always)]
+fn dedup_tree_pair_leaves<H: Digest32>(
+    lay: &Layout,
+    proof: &[u8],
+    keys: &[u64],
+    hash: H,
+    idx: &mut [u32],
+    buf_a0: &mut [PrefixedNode],
+    buf_a1: &mut [PrefixedNode],
+) -> Result<usize, Error> {
+    let nq = keys.len();
     let mut dup = [0u8; 32];
     let mut d = 0usize;
-    let mut t = 0;
-    while t < nq {
+    let mut ok = true;
+    let mut t = 0usize;
+    while t < nq && ok {
         let key = keys[t];
         t += 1;
         let index = (key >> 8u32) as u32;
@@ -348,23 +417,32 @@ fn merged_tree<H: Digest32>(
         let start = lay.off_openings + qi * lay.opening;
         let q = &proof[start..start + lay.opening];
         if d > 0 && idx[d - 1] == index {
-            batch_leaf_into(lay, hash, tree, q, &mut dup);
-            if &buf_a[d - 1].0[8..40] != &dup {
-                return Err(Error::Merkle);
+            batch_leaf_into(lay, hash, 0, q, &mut dup);
+            if &buf_a0[d - 1].0[8..40] != &dup {
+                ok = false;
+            } else {
+                batch_leaf_into(lay, hash, 1, q, &mut dup);
+                if &buf_a1[d - 1].0[8..40] != &dup {
+                    ok = false;
+                }
             }
-            continue;
+        } else {
+            batch_leaf_into(lay, hash, 0, q, buf_a0[d].digest_mut());
+            batch_leaf_into(lay, hash, 1, q, buf_a1[d].digest_mut());
+            idx[d] = index;
+            d += 1;
         }
-        batch_leaf_into(lay, hash, tree, q, buf_a[d].digest_mut());
-        idx[d] = index;
-        d += 1;
     }
-    let nodes = &proof[lay.slot_off[tree]..lay.slot_off[tree + 1]];
-    verify_parents_prefixed(hash, cfg.tree_levels(), root, &mut idx, &mut buf_a, d, nodes)
+    if ok {
+        Ok(d)
+    } else {
+        Err(Error::Merkle)
+    }
 }
 
 #[inline(never)]
 fn merged_tree_pair<H: Digest32>(
-    cfg: &Config,
+    levels: usize,
     lay: &Layout,
     proof: &[u8],
     keys: &[u64],
@@ -376,35 +454,10 @@ fn merged_tree_pair<H: Digest32>(
     let mut idx = filled(nq, 0u32)?;
     let mut buf_a0 = filled(nq, PrefixedNode::new_parent_prefixed())?;
     let mut buf_a1 = filled(nq, PrefixedNode::new_parent_prefixed())?;
-    let mut dup = [0u8; 32];
-    let mut d = 0usize;
-    let mut t = 0;
-    while t < nq {
-        let key = keys[t];
-        t += 1;
-        let index = (key >> 8u32) as u32;
-        let qi = (key & 0xff) as usize;
-        let start = lay.off_openings + qi * lay.opening;
-        let q = &proof[start..start + lay.opening];
-        if d > 0 && idx[d - 1] == index {
-            batch_leaf_into(lay, hash, 0, q, &mut dup);
-            if &buf_a0[d - 1].0[8..40] != &dup {
-                return Err(Error::Merkle);
-            }
-            batch_leaf_into(lay, hash, 1, q, &mut dup);
-            if &buf_a1[d - 1].0[8..40] != &dup {
-                return Err(Error::Merkle);
-            }
-            continue;
-        }
-        batch_leaf_into(lay, hash, 0, q, buf_a0[d].digest_mut());
-        batch_leaf_into(lay, hash, 1, q, buf_a1[d].digest_mut());
-        idx[d] = index;
-        d += 1;
-    }
+    let d = dedup_tree_pair_leaves(lay, proof, keys, hash, &mut idx, &mut buf_a0, &mut buf_a1)?;
     let nodes0 = &proof[lay.slot_off[0]..lay.slot_off[1]];
     let nodes1 = &proof[lay.slot_off[1]..lay.slot_off[2]];
-    verify_parents_pair_prefixed(hash, cfg.tree_levels(), root0, root1, &mut idx, &mut buf_a0, &mut buf_a1, d, nodes0, nodes1)
+    verify_parents_pair_prefixed(hash, levels, root0, root1, &mut idx, &mut buf_a0, &mut buf_a1, d, nodes0, nodes1)
 }
 
 /// Per-tree Merkle verification error returned by [`walk_tree`] (diagnostics only,
@@ -516,6 +569,28 @@ pub fn walk_tree<H: Digest32>(
     Ok(got)
 }
 
+/// Authenticates every opened leaf: C1 and C2 together, then the folded tree (borrow-free).
+#[inline(never)]
+pub fn merged_merkle_levels<H: Digest32>(
+    levels: usize,
+    lay: &Layout,
+    proof: &[u8],
+    queries: &[u32],
+    roots: &[[u8; 32]; 2],
+    folded_root: &[u8; 32],
+    hash: H,
+) -> Result<(), Error> {
+    let mut keys = merged_keys(queries)?;
+    merged_tree_pair(levels, lay, proof, &keys, &roots[0], &roots[1], hash)?;
+    let mut i = 0;
+    while i < keys.len() {
+        let k = keys[i];
+        keys[i] = ((k >> 10u32) << 8u32) | (k & 255);
+        i += 1;
+    }
+    merged_tree(levels, lay, proof, &keys, folded_root, 2, hash)
+}
+
 /// Authenticates every opened leaf: C1 and C2 together, then the folded tree.
 #[inline(never)]
 pub fn merged_merkle<H: Digest32>(
@@ -527,13 +602,5 @@ pub fn merged_merkle<H: Digest32>(
     folded_root: &[u8; 32],
     hash: H,
 ) -> Result<(), Error> {
-    let mut keys = merged_keys(queries)?;
-    merged_tree_pair(cfg, lay, proof, &keys, &roots[0], &roots[1], hash)?;
-    let mut i = 0;
-    while i < keys.len() {
-        let k = keys[i];
-        keys[i] = ((k >> 10u32) << 8u32) | (k & 255);
-        i += 1;
-    }
-    merged_tree(cfg, lay, proof, &keys, folded_root, 2, hash)
+    merged_merkle_levels(cfg.tree_levels(), lay, proof, queries, roots, folded_root, hash)
 }

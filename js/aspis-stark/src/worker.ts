@@ -6,6 +6,12 @@ interface WasmExports {
   memoryBytes(): number;
   airId(description: Uint8Array): Uint8Array;
   prove(description: Uint8Array, trace: Uint8Array, publicInputs: Uint8Array, seed?: Uint8Array): Uint8Array;
+  proveWithAttempts(
+    description: Uint8Array,
+    trace: Uint8Array,
+    publicInputs: Uint8Array,
+    seed?: Uint8Array,
+  ): { proof: Uint8Array; attempts: number };
   verify(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): boolean;
   verifyDetailed(description: Uint8Array, publicInputs: Uint8Array, proof: Uint8Array): string;
   check(description: Uint8Array, trace: Uint8Array, publicInputs: Uint8Array): string;
@@ -25,6 +31,7 @@ interface WasmExports {
   templateAllowlistCompile(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
@@ -32,10 +39,12 @@ interface WasmExports {
   templateAllowlistWitness(
     depth: number,
     secretLen: number,
+    boundLen: number,
     leafDomain: number,
     nodeDomain: number,
     masked: boolean,
     root: Uint32Array,
+    bound: Uint32Array,
     secret: Uint32Array,
     index: bigint,
     siblingsFlat: Uint32Array,
@@ -68,30 +77,36 @@ interface WasmExports {
   ): { trace: Uint8Array; publicInputs: Uint8Array; publics: Uint32Array };
   templatePreimageCompile(
     len: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
   ): { description: Uint8Array; airId: Uint8Array; airIdHex: string; report: string };
   templatePreimageWitness(
     len: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     digest: Uint32Array,
+    bound: Uint32Array,
     preimage: Uint32Array,
   ): { trace: Uint8Array; publicInputs: Uint8Array; publics: Uint32Array };
   templateRangeCheckCompile(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
   ): { description: Uint8Array; airId: Uint8Array; airIdHex: string; report: string };
   templateRangeCheckWitness(
     bits: number,
     blindingLen: number,
+    boundLen: number,
     domain: number,
     masked: boolean,
     commitment: Uint32Array,
     min: number,
     max: number,
+    bound: Uint32Array,
     value: number,
     blinding: Uint32Array,
   ): { trace: Uint8Array; publicInputs: Uint8Array; publics: Uint32Array };
@@ -124,6 +139,7 @@ type WorkerRequest =
       op: 'templateAllowlistCompile';
       depth: number;
       secretLen: number;
+      boundLen: number;
       leafDomain: number;
       nodeDomain: number;
       masked: boolean;
@@ -133,10 +149,12 @@ type WorkerRequest =
       op: 'templateAllowlistWitness';
       depth: number;
       secretLen: number;
+      boundLen: number;
       leafDomain: number;
       nodeDomain: number;
       masked: boolean;
       root: Uint32Array;
+      bound: Uint32Array;
       secret: Uint32Array;
       index: bigint;
       siblingsFlat: Uint32Array;
@@ -171,27 +189,39 @@ type WorkerRequest =
       index: bigint;
       siblingsFlat: Uint32Array;
     }
-  | { id: number; op: 'templatePreimageCompile'; len: number; domain: number; masked: boolean }
+  | { id: number; op: 'templatePreimageCompile'; len: number; boundLen: number; domain: number; masked: boolean }
   | {
       id: number;
       op: 'templatePreimageWitness';
       len: number;
+      boundLen: number;
       domain: number;
       masked: boolean;
       digest: Uint32Array;
+      bound: Uint32Array;
       preimage: Uint32Array;
     }
-  | { id: number; op: 'templateRangeCheckCompile'; bits: number; blindingLen: number; domain: number; masked: boolean }
+  | {
+      id: number;
+      op: 'templateRangeCheckCompile';
+      bits: number;
+      blindingLen: number;
+      boundLen: number;
+      domain: number;
+      masked: boolean;
+    }
   | {
       id: number;
       op: 'templateRangeCheckWitness';
       bits: number;
       blindingLen: number;
+      boundLen: number;
       domain: number;
       masked: boolean;
       commitment: Uint32Array;
       min: number;
       max: number;
+      bound: Uint32Array;
       value: number;
       blinding: Uint32Array;
     };
@@ -248,10 +278,13 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       case 'prove': {
         const t0 = performance.now();
-        const proof = wasm.prove(req.description, req.trace, req.publicInputs, req.seed);
+        const res = wasm.proveWithAttempts(req.description, req.trace, req.publicInputs, req.seed);
         const proveMs = performance.now() - t0;
         const memoryBytes = wasm.memoryBytes();
-        ctx.postMessage({ id: req.id, ok: true, result: { proof, proveMs, memoryBytes } }, [proof.buffer]);
+        ctx.postMessage(
+          { id: req.id, ok: true, result: { proof: res.proof, attempts: res.attempts, proveMs, memoryBytes } },
+          [res.proof.buffer],
+        );
         break;
       }
       case 'verify':
@@ -323,7 +356,14 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'templateAllowlistCompile': {
-        const res = wasm.templateAllowlistCompile(req.depth, req.secretLen, req.leafDomain, req.nodeDomain, req.masked);
+        const res = wasm.templateAllowlistCompile(
+          req.depth,
+          req.secretLen,
+          req.boundLen,
+          req.leafDomain,
+          req.nodeDomain,
+          req.masked,
+        );
         ctx.postMessage({ id: req.id, ok: true, result: res }, [res.description.buffer, res.airId.buffer]);
         break;
       }
@@ -331,10 +371,12 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         const res = wasm.templateAllowlistWitness(
           req.depth,
           req.secretLen,
+          req.boundLen,
           req.leafDomain,
           req.nodeDomain,
           req.masked,
           req.root,
+          req.bound,
           req.secret,
           req.index,
           req.siblingsFlat,
@@ -385,12 +427,20 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'templatePreimageCompile': {
-        const res = wasm.templatePreimageCompile(req.len, req.domain, req.masked);
+        const res = wasm.templatePreimageCompile(req.len, req.boundLen, req.domain, req.masked);
         ctx.postMessage({ id: req.id, ok: true, result: res }, [res.description.buffer, res.airId.buffer]);
         break;
       }
       case 'templatePreimageWitness': {
-        const res = wasm.templatePreimageWitness(req.len, req.domain, req.masked, req.digest, req.preimage);
+        const res = wasm.templatePreimageWitness(
+          req.len,
+          req.boundLen,
+          req.domain,
+          req.masked,
+          req.digest,
+          req.bound,
+          req.preimage,
+        );
         ctx.postMessage({ id: req.id, ok: true, result: res }, [
           res.trace.buffer,
           res.publicInputs.buffer,
@@ -399,7 +449,7 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'templateRangeCheckCompile': {
-        const res = wasm.templateRangeCheckCompile(req.bits, req.blindingLen, req.domain, req.masked);
+        const res = wasm.templateRangeCheckCompile(req.bits, req.blindingLen, req.boundLen, req.domain, req.masked);
         ctx.postMessage({ id: req.id, ok: true, result: res }, [res.description.buffer, res.airId.buffer]);
         break;
       }
@@ -407,11 +457,13 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         const res = wasm.templateRangeCheckWitness(
           req.bits,
           req.blindingLen,
+          req.boundLen,
           req.domain,
           req.masked,
           req.commitment,
           req.min,
           req.max,
+          req.bound,
           req.value,
           req.blinding,
         );

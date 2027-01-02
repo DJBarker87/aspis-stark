@@ -56,6 +56,10 @@ A description is in the scope of the theorem when `validate` accepts it and all 
 
 A description that violates S1 to S5 may still be a valid AIR for the interpreter; the theorem says nothing about it, and registration in the proved scope rejects it.
 
+### Solana registration bound (stricter in Rust)
+
+In addition to `validate`, S1 to S12, and `config_ok128`, Rust registration (`aspis_stark_air::register`) rejects any description whose public-input buffer length `4·(n_base + n_bit) + 20·n_ext` exceeds `MAX_PUBLIC_INPUT_BYTES = 10,239` bytes (`Error::PublicTypes`, on-chain custom code `0x108`). The bound is derived from Solana's `MAX_CPI_INSTRUCTION_DATA_LEN = 10,240` bytes minus the 1-byte `TAG_VERIFY` opcode prefix (with 4-byte M31 granularity, the largest registerable buffer is `10,236` bytes). Because every description accepted by Rust `register` still satisfies the Lean predicate (Rust is strictly narrower on the `[10,240 .. 81,920]`-byte public-input range where `n_pub ≤ 4096`), every soundness theorem proved for the Lean predicate applies unchanged to every Rust-registered description. Seven boundary and divergence vectors (`10,236` B accepted by both; `10,240` B, `10,412` B, and `81,920` B accepted by the Lean predicate and rejected by Rust with `Error::PublicTypes`) are checked in `crates/aspis-stark-air/tests/vectors/b3_public_input_delta.tsv` and `crates/aspis-stark-air/tests/register.rs::b3_public_input_buffer_limit_stricter_than_lean`.
+
 ## 4. Derived analysis parameters
 
 `config_ok128` computes, from `n` and `log_blowup`: `T₀` the least `T` with `121·dO·N₀ ≤ 100·T²`; `T₂ = ⌈T₀/16⌉`; `T₁ = 4·T₂`; `Kᵢ = ⌈1331·Dᵢ·Nᵢ²/(3·dᵢ)⌉` with `D₀ = 1`, `D₁ = D₂ = 3`, `d₀ = dO`; `L = ⌊N₀(T₀ − dO)/(T₀² − N₀·dO)⌋`. At V2 (`n = 10`, `log_blowup = 13`) this gives `T₀, T₁, T₂, L = 101951, 25488, 6372, 469`, the V2 values; the caps are the least values satisfying `Config.WF`, smaller than V2's `k0, k1, k2`.

@@ -30,6 +30,7 @@ pub(crate) struct Lowered {
 impl Circuit {
     pub(crate) fn lowered(&self) -> Lowered {
         let mut dag = Dag::new(self.rows.log);
+        dag.logical_rows = self.rows.count() as u32;
         let cons = self
             .constraints
             .iter()

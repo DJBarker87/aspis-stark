@@ -6,7 +6,7 @@ import Mathlib.Data.List.Basic
 The structured form of a description of `crates/aspis-stark-air/AIR-FORMAT.md`
 (versions 1 and 2). Section numbers refer to that file. The byte framing of
 sections 3.1 and 8 (magic, lengths, canonical encoding) and the fields read
-only by the verifier core (proof header and domain contents) have no
+only by the verifier core (proof magic) have no
 counterpart here: a `Description` is what `builder::decode` returns, with
 integers as natural numbers. Field ranges are checked by `Checks.lean`, not
 by the types.
@@ -201,6 +201,15 @@ structure CopyRun where
   items : List (ℕ × ℕ)
   deriving DecidableEq, Repr
 
+structure Domains where
+  seed : List ℕ
+  opening : List ℕ
+  variant : ℕ
+  deriving Repr
+
+def Domains.ascii (seed opening : String) (variant : ℕ) : Domains :=
+  ⟨seed.toUTF8.data.toList.map UInt8.toNat, opening.toUTF8.data.toList.map UInt8.toNat, variant⟩
+
 /-- A decoded description (section 3). -/
 structure Description where
   shape : Shape
@@ -214,10 +223,17 @@ structure Description where
   code : List Instr
   version : ℕ := 1
   masked : Bool := false
+  /-- Shape suffix in sparse.rs::intervals. The two flags are independent
+  of the compressed table flag runs. -/
+  interval : Bool := false
+  activeRuns : Bool := false
+  active : List (ℕ × ℕ) := []
   lanesOk : Bool := false
   runs : Bool := false
   schedule : List (List CopyRun) := []
-  seedLen : ℕ
+  domains : Domains
   slotNodes : ℕ × ℕ × ℕ
+
+def Description.seedLen (d : Description) := d.domains.seed.length
 
 end StarkGen.Bytecode

@@ -113,6 +113,8 @@ fn fibonacci(n: u8, b: u8, queries: u8, zk: bool, masked: bool) -> Desc {
     let mut d = Desc {
         version: if masked { 2 } else { 1 },
         masked,
+        declared: None,
+        active: vec![],
         runs: false,
         log_rows: n,
         n_base: 2,
@@ -186,6 +188,8 @@ fn chain(n: u8, b: u8, queries: u8, degree: u8, zk: bool, masked: bool) -> Desc 
     let mut d = Desc {
         version: if masked { 2 } else { 1 },
         masked,
+        declared: None,
+        active: vec![],
         runs: false,
         log_rows: n,
         n_base: 27,

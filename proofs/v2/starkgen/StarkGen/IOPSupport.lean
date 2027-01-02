@@ -61,7 +61,7 @@ abbrev msg (i : Test) := play (Game cfg D m) p i w
 def Enough := Local cfg D.nodes (msg cfg D m w p .affineBatch) (msg cfg D m w p .fold₀)
   (msg cfg D m w p .fold₁) (msg cfg D m w p .queries) (w .affineBatch) (w .fold₀) (w .fold₁)
 
-def Hit := (w .queries : Sample cfg I₂).val ⊆ (msg cfg D m w p .queries : Finset (Line₁ I₂))
+def Hit := (w .queries : OrderedSample cfg I₂).1.val ⊆ (msg cfg D m w p .queries : Finset (Line₁ I₂))
 
 attribute [-instance] Fintype.decidablePiFintype in
 /-- Extend the failure event of `Transcript.lean` by failure of lifting on

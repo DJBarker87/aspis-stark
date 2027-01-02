@@ -102,17 +102,9 @@ theorem verifier_degree : MaskDegree (verifierZk d (E := E) (K := K)) := by
 theorem verifier_inactive (r : IOP.Row cfg) : (verifierZk d (E := E) (K := K)).inactive r = 0 := by
   unfold verifierZk; split <;> rfl
 
-theorem padding_iff (hv : validOk d = true) (hm : d.masked = true) (r : IOP.Row cfg) :
-    padding d r = false ↔ rowIdx r < 2^(d.shape.n-1) := by
-  simp only [padding,hm,Bool.true_and]
-  refine ⟨fun h => ?_, Nat.testBit_lt_two_pow⟩
-  by_contra! le
-  have hn : 4 ≤ d.shape.n := dim hv
-  have lt : rowIdx r < 2^(d.shape.n-1+1) := by
-    rw [Nat.sub_add_cancel (by omega)]
-    exact row_lt (dim hv) r
-  rw [Nat.testBit_of_two_pow_le_and_two_pow_add_one_gt le lt] at h
-  contradiction
+theorem padding_iff (hm : d.masked = true) (r : IOP.Row cfg) :
+    padding d r = false ↔ containsRow (intervals d) (rowIdx r) = true := by
+  simp [padding,hm]
 
 #print axioms padding_iff
 #print axioms prefix_degree

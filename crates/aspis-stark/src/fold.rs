@@ -1,7 +1,7 @@
 //! Query geometry, the two folds and the final sumcheck (V2 `f5w24_one_tx`),
 //! generic in the column split, the query count and `log_rows`.
 
-use crate::config::Config;
+use crate::config::{Config, ConfigMeta};
 use crate::domain::{correction, doublem, fibre_point, line_node, mulm, subm, P32};
 use crate::error::Error;
 use crate::field::{fold_m31, red1, red_u64, DenseDot, Prepared, F, G, P_U64};
@@ -42,43 +42,76 @@ pub struct Geometry {
     pub line_z: Vec<u32>,
 }
 
+#[inline(always)]
+fn check_query_inverses(row: &[u8], ds: [u32; 5]) -> Option<[u32; 5]> {
+    let mut out = [0u32; 5];
+    let mut ok = true;
+    let mut k = 0usize;
+    while k < 5 && ok {
+        let x = u32::from_le_bytes([row[4 * k], row[4 * k + 1], row[4 * k + 2], row[4 * k + 3]]);
+        if x >= P32 || mulm(x, ds[k]) != 1 {
+            ok = false;
+        } else {
+            out[k] = x;
+        }
+        k += 1;
+    }
+    if ok {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 #[inline(never)]
-pub fn checked_geometry(cfg: &Config, queries: &[u32], hints: &[u8]) -> Result<Geometry, Error> {
-    let nq = cfg.queries;
+pub fn checked_geometry_raw(
+    nq: usize,
+    log_domain: u32,
+    tree_levels: usize,
+    queries: &[u32],
+    hints: &[u8],
+) -> Result<Geometry, Error> {
     if hints.len() != nq * 20 {
         return Err(Error::Parse);
     }
-    let corr = correction(cfg.log_rows + cfg.log_blowup);
+    let corr = correction(log_domain);
     let mut inverses = filled(nq, [0u32; 5])?;
     let mut line_z = filled(nq, 0u32)?;
-    let limit = 1usize << cfg.tree_levels();
-    let mut index = 0;
-    while index < nq {
+    let limit = 1usize << tree_levels;
+    let mut ok = true;
+    let mut index = 0usize;
+    while index < nq && ok {
         let row = &hints[index * 20..index * 20 + 20];
         let u = queries[index] as usize;
         if u >= limit {
-            return Err(Error::Query);
-        }
-        let (cx, cy) = fibre_point(u, corr);
-        let lx = line_node(u / 4 * 4, corr);
-        let ly = line_node(u / 4 * 4 + 3, corr);
-        let z = doublem(lx);
-        let ds = [cx, cy, lx, ly, z];
-        let mut out = [0u32; 5];
-        let mut k = 0;
-        while k < 5 {
-            let x = u32::from_le_bytes([row[4 * k], row[4 * k + 1], row[4 * k + 2], row[4 * k + 3]]);
-            if x >= P32 || mulm(x, ds[k]) != 1 {
-                return Err(Error::Query);
+            ok = false;
+        } else {
+            let (cx, cy) = fibre_point(u, corr);
+            let lx = line_node(u / 4 * 4, corr);
+            let ly = line_node(u / 4 * 4 + 3, corr);
+            let z = doublem(lx);
+            let ds = [cx, cy, lx, ly, z];
+            match check_query_inverses(row, ds) {
+                Some(out) => {
+                    inverses[index] = out;
+                    line_z[index] = z;
+                }
+                None => {
+                    ok = false;
+                }
             }
-            out[k] = x;
-            k += 1;
         }
-        inverses[index] = out;
-        line_z[index] = z;
         index += 1;
     }
+    if !ok {
+        return Err(Error::Query);
+    }
     Ok(Geometry { inverses, line_z })
+}
+
+#[inline(never)]
+pub fn checked_geometry(cfg: &Config, queries: &[u32], hints: &[u8]) -> Result<Geometry, Error> {
+    checked_geometry_raw(cfg.queries, cfg.log_rows + cfg.log_blowup, cfg.tree_levels(), queries, hints)
 }
 
 /// First-fold projections: `circle[k * nq + i]` and `line[i] = [r, r * z^-1]` with `r = w_i / 4`.
@@ -116,20 +149,99 @@ fn read_u32(b: &[u8], at: usize) -> u64 {
 /// Scratch of [`lane_vals`]: the four butterfly outputs per query (allocated once per proof).
 pub type LaneScratch = [[u32; crate::config::MAX_QUERIES]; 4];
 
-#[inline(always)]
-fn mac4(s: &mut [u64; 5], c: &[F], m: &[u32]) {
-    let c: &[F; 4] = c.try_into().unwrap();
-    let m: &[u32; 4] = m.try_into().unwrap();
-    let mut t = 0;
-    while t < 4 {
-        let l = c[t].0;
-        let x = m[t] as u64;
-        s[0] += l[0] as u64 * x;
-        s[1] += l[1] as u64 * x;
-        s[2] += l[2] as u64 * x;
-        s[3] += l[3] as u64 * x;
-        s[4] += l[4] as u64 * x;
+#[inline(never)]
+fn dot3_u32(mut ck: &[F], mut mk: &[u32]) -> [u32; 3] {
+    let n = ck.len().min(mk.len());
+    ck = &ck[..n];
+    mk = &mk[..n];
+    let (mut s0, mut s1, mut s2) = (0u64, 0u64, 0u64);
+    while ck.len() >= 4 && mk.len() >= 4 {
+        let mut t = 0usize;
+        while t < 4 {
+            let x = mk[t] as u64;
+            let l = ck[t].0;
+            s0 += (l[0] as u64) * x;
+            s1 += (l[1] as u64) * x;
+            s2 += (l[2] as u64) * x;
+            t += 1;
+        }
+        s0 = fold_m31(s0);
+        s1 = fold_m31(s1);
+        s2 = fold_m31(s2);
+        ck = &ck[4..];
+        mk = &mk[4..];
+    }
+    let mut t = 0usize;
+    while t < ck.len() && t < mk.len() {
+        let x = mk[t] as u64;
+        let l = ck[t].0;
+        s0 += (l[0] as u64) * x;
+        s1 += (l[1] as u64) * x;
+        s2 += (l[2] as u64) * x;
         t += 1;
+    }
+    [red_u64(s0), red_u64(s1), red_u64(s2)]
+}
+
+#[inline(never)]
+fn dot2_u32(mut ck: &[F], mut mk: &[u32]) -> [u32; 2] {
+    let n = ck.len().min(mk.len());
+    ck = &ck[..n];
+    mk = &mk[..n];
+    let (mut s3, mut s4) = (0u64, 0u64);
+    while ck.len() >= 4 && mk.len() >= 4 {
+        let mut t = 0usize;
+        while t < 4 {
+            let x = mk[t] as u64;
+            let l = ck[t].0;
+            s3 += (l[3] as u64) * x;
+            s4 += (l[4] as u64) * x;
+            t += 1;
+        }
+        s3 = fold_m31(s3);
+        s4 = fold_m31(s4);
+        ck = &ck[4..];
+        mk = &mk[4..];
+    }
+    let mut t = 0usize;
+    while t < ck.len() && t < mk.len() {
+        let x = mk[t] as u64;
+        let l = ck[t].0;
+        s3 += (l[3] as u64) * x;
+        s4 += (l[4] as u64) * x;
+        t += 1;
+    }
+    [red_u64(s3), red_u64(s4)]
+}
+
+#[inline(never)]
+fn butterfly_lane(openings: &[u8], opening: usize, nq: usize, at: usize, stride: usize, ms: &mut LaneScratch) {
+    let nq = if nq > crate::config::MAX_QUERIES { crate::config::MAX_QUERIES } else { nq };
+    let s1 = stride & 0x00ff_ffff;
+    let at0 = at & 0x00ff_ffff;
+    let s2 = 2 * s1;
+    let s3 = 3 * s1;
+    let need = s3 + 4;
+    assert!(s1 == stride && at0 == at && opening > 0 && at0 + need <= opening && nq * opening <= openings.len());
+    let mut rest = &openings[..nq * opening];
+    let mut i = 0usize;
+    while rest.len() >= opening && i < nq {
+        let (chunk, next) = rest.split_at(opening);
+        rest = next;
+        let q = &chunk[at0..at0 + need];
+        let v0 = read_u32(q, 0);
+        let v1 = read_u32(q, s1);
+        let v2 = read_u32(q, s2);
+        let v3 = read_u32(q, s3);
+        let u = v0 + v1;
+        let w = v2 + v3;
+        let x = v0 + P_U64 - v1;
+        let y = v3 + P_U64 - v2;
+        ms[0][i] = fold_m31(u + w) as u32;
+        ms[1][i] = fold_m31(x + y) as u32;
+        ms[2][i] = fold_m31(u + 2 * P_U64 - w) as u32;
+        ms[3][i] = fold_m31(x + 2 * P_U64 - y) as u32;
+        i += 1;
     }
 }
 
@@ -138,53 +250,19 @@ fn mac4(s: &mut [u64; 5], c: &[F], m: &[u32]) {
 /// (`4 (P-1)^2 + (P-1) < 2^64`).
 #[inline(never)]
 fn lane_vals(openings: &[u8], opening: usize, nq: usize, at: usize, stride: usize, circle: &[F], ms: &mut LaneScratch) -> [F; 4] {
-    let nq = if nq > crate::config::MAX_QUERIES { crate::config::MAX_QUERIES } else { nq };
-    let [m0, m1, m2, m3] = ms;
-    let mut i = 0;
-    while i < nq {
-        let base = i * opening + at;
-        let q = &openings[base..base + 3 * stride + 4];
-        let v0 = read_u32(q, 0);
-        let v1 = read_u32(q, stride);
-        let v2 = read_u32(q, 2 * stride);
-        let v3 = read_u32(q, 3 * stride);
-        let u = v0 + v1;
-        let w = v2 + v3;
-        let x = v0 + P_U64 - v1;
-        let y = v3 + P_U64 - v2;
-        m0[i] = fold_m31(u + w) as u32;
-        m1[i] = fold_m31(x + y) as u32;
-        m2[i] = fold_m31(u + 2 * P_U64 - w) as u32;
-        m3[i] = fold_m31(x + 2 * P_U64 - y) as u32;
-        i += 1;
+    let nq = nq.min(crate::config::MAX_QUERIES);
+    if nq == 0 {
+        return [F::ZERO; 4];
     }
+    butterfly_lane(openings, opening, nq, at, stride, ms);
     let mut out = [F::ZERO; 4];
-    let mut k = 0;
+    let mut k = 0usize;
     while k < 4 {
         let ck = &circle[k * nq..k * nq + nq];
         let mk = &ms[k][..nq];
-        let mut s = [0u64; 5];
-        let mut i = 0;
-        while i + 4 <= nq {
-            mac4(&mut s, &ck[i..i + 4], &mk[i..i + 4]);
-            s[0] = fold_m31(s[0]);
-            s[1] = fold_m31(s[1]);
-            s[2] = fold_m31(s[2]);
-            s[3] = fold_m31(s[3]);
-            s[4] = fold_m31(s[4]);
-            i += 4;
-        }
-        while i < nq {
-            let c = ck[i].0;
-            let m = mk[i] as u64;
-            s[0] += c[0] as u64 * m;
-            s[1] += c[1] as u64 * m;
-            s[2] += c[2] as u64 * m;
-            s[3] += c[3] as u64 * m;
-            s[4] += c[4] as u64 * m;
-            i += 1;
-        }
-        out[k] = F([red_u64(s[0]), red_u64(s[1]), red_u64(s[2]), red_u64(s[3]), red_u64(s[4])]);
+        let a = dot3_u32(ck, mk);
+        let b = dot2_u32(ck, mk);
+        out[k] = F([a[0], a[1], a[2], b[0], b[1]]);
         k += 1;
     }
     out
@@ -225,60 +303,207 @@ fn ext_col_vals(openings: &[u8], opening: usize, nq: usize, base_at: usize, stri
     out
 }
 
-/// First fold of every column, batched with `g` (claim column order).
+#[inline(always)]
+fn reduce_conv9(c: [u64; 9]) -> F {
+    F([
+        red1(c[0] + 6 * c[5]),
+        red1(c[1] + c[5] + 6 * c[6]),
+        red1(c[2] + c[6] + 6 * c[7]),
+        red1(c[3] + c[7] + 6 * c[8]),
+        red1(c[4] + c[8]),
+    ])
+}
+
 #[inline(never)]
-pub fn joint_base_g(cfg: &Config, lay: &Layout, openings: &[u8], g: &[G], circle: &[F]) -> Result<[G; 4], Error> {
-    let nq = cfg.queries;
+fn dot_f_c012(a: &[F], b: &[F]) -> [u64; 3] {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let (mut c0, mut c1, mut c2) = (0u64, 0u64, 0u64);
+    let mut i = 0usize;
+    while i + 1 < n {
+        let al = a[i].0;
+        let bl = b[i].0;
+        let (a0, a1, a2) = (al[0] as u64, al[1] as u64, al[2] as u64);
+        let (b0, b1, b2) = (bl[0] as u64, bl[1] as u64, bl[2] as u64);
+        c0 += a0 * b0;
+        c1 += a0 * b1 + a1 * b0;
+        c2 = fold_m31(c2 + a0 * b2 + a1 * b1 + a2 * b0);
+        let al = a[i + 1].0;
+        let bl = b[i + 1].0;
+        let (a0, a1, a2) = (al[0] as u64, al[1] as u64, al[2] as u64);
+        let (b0, b1, b2) = (bl[0] as u64, bl[1] as u64, bl[2] as u64);
+        c0 = fold_m31(c0 + a0 * b0);
+        c1 = fold_m31(c1 + a0 * b1 + a1 * b0);
+        c2 = fold_m31(c2 + a0 * b2 + a1 * b1 + a2 * b0);
+        i += 2;
+    }
+    if i < n {
+        let al = a[i].0;
+        let bl = b[i].0;
+        let (a0, a1, a2) = (al[0] as u64, al[1] as u64, al[2] as u64);
+        let (b0, b1, b2) = (bl[0] as u64, bl[1] as u64, bl[2] as u64);
+        c0 = fold_m31(c0 + a0 * b0);
+        c1 = fold_m31(c1 + a0 * b1 + a1 * b0);
+        c2 = fold_m31(c2 + a0 * b2 + a1 * b1 + a2 * b0);
+    }
+    [c0, c1, c2]
+}
+
+#[inline(never)]
+fn dot_f_c678(a: &[F], b: &[F]) -> [u64; 3] {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let (mut c6, mut c7, mut c8) = (0u64, 0u64, 0u64);
+    let mut i = 0usize;
+    while i + 1 < n {
+        let al = a[i].0;
+        let bl = b[i].0;
+        let (a2, a3, a4) = (al[2] as u64, al[3] as u64, al[4] as u64);
+        let (b2, b3, b4) = (bl[2] as u64, bl[3] as u64, bl[4] as u64);
+        c6 = fold_m31(c6 + a2 * b4 + a3 * b3 + a4 * b2);
+        c7 += a3 * b4 + a4 * b3;
+        c8 += a4 * b4;
+        let al = a[i + 1].0;
+        let bl = b[i + 1].0;
+        let (a2, a3, a4) = (al[2] as u64, al[3] as u64, al[4] as u64);
+        let (b2, b3, b4) = (bl[2] as u64, bl[3] as u64, bl[4] as u64);
+        c6 = fold_m31(c6 + a2 * b4 + a3 * b3 + a4 * b2);
+        c7 = fold_m31(c7 + a3 * b4 + a4 * b3);
+        c8 = fold_m31(c8 + a4 * b4);
+        i += 2;
+    }
+    if i < n {
+        let al = a[i].0;
+        let bl = b[i].0;
+        let (a2, a3, a4) = (al[2] as u64, al[3] as u64, al[4] as u64);
+        let (b2, b3, b4) = (bl[2] as u64, bl[3] as u64, bl[4] as u64);
+        c6 = fold_m31(c6 + a2 * b4 + a3 * b3 + a4 * b2);
+        c7 = fold_m31(c7 + a3 * b4 + a4 * b3);
+        c8 = fold_m31(c8 + a4 * b4);
+    }
+    [c6, c7, c8]
+}
+
+#[inline(never)]
+fn dot_f_c345(a: &[F], b: &[F]) -> [u64; 3] {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let (mut c3, mut c4, mut c5) = (0u64, 0u64, 0u64);
+    let mut i = 0usize;
+    while i < n {
+        let al = a[i].0;
+        let bl = b[i].0;
+        let (a0, a1, a2, a3, a4) = (al[0] as u64, al[1] as u64, al[2] as u64, al[3] as u64, al[4] as u64);
+        let (b0, b1, b2, b3, b4) = (bl[0] as u64, bl[1] as u64, bl[2] as u64, bl[3] as u64, bl[4] as u64);
+        c3 = fold_m31(c3 + a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0);
+        c4 = fold_m31(fold_m31(c4 + a0 * b4 + a1 * b3 + a2 * b2) + a3 * b1 + a4 * b0);
+        c5 = fold_m31(c5 + a1 * b4 + a2 * b3 + a3 * b2 + a4 * b1);
+        i += 1;
+    }
+    [c3, c4, c5]
+}
+
+#[inline(never)]
+pub(crate) fn dot_slice_f(a: &[F], b: &[F]) -> F {
+    let lo = dot_f_c012(a, b);
+    let mid = dot_f_c345(a, b);
+    let hi = dot_f_c678(a, b);
+    reduce_conv9([lo[0], lo[1], lo[2], mid[0], mid[1], mid[2], hi[0], hi[1], hi[2]])
+}
+
+#[inline(never)]
+fn joint_base_g_inner(
+    nq: usize,
+    base_cols: usize,
+    c1_ext_cols: usize,
+    c2_ext_cols: usize,
+    lay: &Layout,
+    openings: &[u8],
+    g: &[G],
+    circle: &[F],
+) -> Result<[G; 4], Error> {
     let op = lay.opening;
+    let cols = g.len();
     let mut ms: LaneScratch = [[0u32; crate::config::MAX_QUERIES]; 4];
     let col0 = lane_vals(openings, op, nq, 0, lay.c1_point, circle, &mut ms);
-    let mut dots_lo = [DenseDot::new(), DenseDot::new(), DenseDot::new(), DenseDot::new()];
-    let mut dots_hi = [DenseDot::new(), DenseDot::new(), DenseDot::new(), DenseDot::new()];
+    let rem = cols - 1;
+    let mut vals = filled(4 * rem, F::ZERO)?;
+    let mut g_lo = filled(rem, F::ZERO)?;
+    let mut g_hi = filled(rem, F::ZERO)?;
+    let mut i = 0usize;
+    while i < rem {
+        g_lo[i] = g[i + 1].lo;
+        g_hi[i] = g[i + 1].hi;
+        i += 1;
+    }
     let mut j = 1usize;
-    while j < cfg.base_cols {
+    while j < base_cols {
         let v = lane_vals(openings, op, nq, 4 * j, lay.c1_point, circle, &mut ms);
-        let gj = g[j];
-        let mut k = 0usize;
-        while k < 4 {
-            dots_lo[k].push(gj.lo, v[k]);
-            dots_hi[k].push(gj.hi, v[k]);
-            k += 1;
-        }
+        let idx = j - 1;
+        vals[idx] = v[0];
+        vals[rem + idx] = v[1];
+        vals[2 * rem + idx] = v[2];
+        vals[3 * rem + idx] = v[3];
         j += 1;
     }
-    // C1 extension columns (claim columns after the C2 columns).
     let mut e = 0usize;
-    while e < cfg.c1_ext_cols {
-        let v = ext_col_vals(openings, op, nq, 4 * cfg.base_cols + 20 * e, lay.c1_point, circle, &mut ms);
-        let gj = g[cfg.base_cols + cfg.c2_ext_cols + e];
-        let mut k = 0usize;
-        while k < 4 {
-            dots_lo[k].push(gj.lo, v[k]);
-            dots_hi[k].push(gj.hi, v[k]);
-            k += 1;
-        }
+    while e < c1_ext_cols {
+        let v = ext_col_vals(openings, op, nq, 4 * base_cols + 20 * e, lay.c1_point, circle, &mut ms);
+        let idx = base_cols + c2_ext_cols + e - 1;
+        vals[idx] = v[0];
+        vals[rem + idx] = v[1];
+        vals[2 * rem + idx] = v[2];
+        vals[3 * rem + idx] = v[3];
         e += 1;
     }
-    // C2 extension columns.
     let mut e = 0usize;
-    while e < cfg.c2_ext_cols {
+    while e < c2_ext_cols {
         let v = ext_col_vals(openings, op, nq, lay.c1_leaf + 20 * e, lay.c2_point, circle, &mut ms);
-        let gj = g[cfg.base_cols + e];
-        let mut k = 0usize;
-        while k < 4 {
-            dots_lo[k].push(gj.lo, v[k]);
-            dots_hi[k].push(gj.hi, v[k]);
-            k += 1;
-        }
+        let idx = base_cols + e - 1;
+        vals[idx] = v[0];
+        vals[rem + idx] = v[1];
+        vals[2 * rem + idx] = v[2];
+        vals[3 * rem + idx] = v[3];
         e += 1;
     }
     let mut result = [G::ZERO; 4];
-    let mut k = 0;
+    let mut k = 0usize;
     while k < 4 {
-        result[k] = G::new(dots_lo[k].finish().add(col0[k]), dots_hi[k].finish());
+        let slice = &vals[k * rem..(k + 1) * rem];
+        result[k] = G::new(dot_slice_f(slice, &g_lo).add(col0[k]), dot_slice_f(slice, &g_hi));
         k += 1;
     }
     Ok(result)
+}
+
+/// First fold of every column over borrow-free [`ConfigMeta`], batched with `g`.
+#[inline(always)]
+pub fn joint_base_g_meta(meta: &ConfigMeta, lay: &Layout, openings: &[u8], g: &[G], circle: &[F]) -> Result<[G; 4], Error> {
+    joint_base_g_inner(
+        meta.queries,
+        meta.base_cols,
+        meta.c1_ext_cols,
+        meta.c2_ext_cols,
+        lay,
+        openings,
+        g,
+        circle,
+    )
+}
+
+/// First fold of every column, batched with `g` (claim column order).
+#[inline(never)]
+pub fn joint_base_g(cfg: &Config, lay: &Layout, openings: &[u8], g: &[G], circle: &[F]) -> Result<[G; 4], Error> {
+    joint_base_g_inner(
+        cfg.queries,
+        cfg.base_cols,
+        cfg.c1_ext_cols,
+        cfg.c2_ext_cols,
+        lay,
+        openings,
+        g,
+        circle,
+    )
 }
 
 #[inline(always)]
@@ -286,25 +511,34 @@ fn cubic_g(alpha: G, h: [G; 4]) -> G {
     h[3].mul_add(alpha, h[2]).mul_add(alpha, h[1]).mul_add(alpha, h[0])
 }
 
-/// Second fold over the folded leaves, one half (`lo`/`hi` of G) at a time.
 #[inline(never)]
-fn line_sums_half_g(lay: &Layout, openings: &[u8], queries: &[u32], geo: &Geometry, w: &[F], line: &[[F; 2]], half: usize, terms: &mut [F]) -> [F; 5] {
-    let folded_off = lay.c1_leaf + lay.c2_leaf + 64;
-    let nq = queries.len();
+fn butterfly_folded_half(
+    openings: &[u8],
+    opening: usize,
+    folded_off: usize,
+    queries: &[u32],
+    inverses: &[[u32; 5]],
+    half: usize,
+    terms: &mut [F],
+) {
+    let nq = queries.len().min(inverses.len());
+    assert!(5 * nq <= terms.len() && nq * opening <= openings.len());
     let (t0, rest) = terms.split_at_mut(nq);
     let (t1, rest) = rest.split_at_mut(nq);
     let (t2, rest) = rest.split_at_mut(nq);
     let (t3, t4) = rest.split_at_mut(nq);
     let t4 = &mut t4[..nq];
+    let mut rem = &openings[..nq * opening];
     let mut i = 0usize;
-    while i < nq {
-        let start = i * lay.opening + folded_off;
-        let q = &openings[start..start + FOLDED_LEAF_BYTES];
+    while rem.len() >= opening && i < nq {
+        let (chunk, next) = rem.split_at(opening);
+        rem = next;
+        let q = &chunk[folded_off..folded_off + FOLDED_LEAF_BYTES];
         let v0 = field_f(q, half);
         let v1 = field_f(q, 2 + half);
         let v2 = field_f(q, 4 + half);
         let v3 = field_f(q, 6 + half);
-        let [_, _, lx, ly, _] = geo.inverses[i];
+        let [_, _, lx, ly, _] = inverses[i];
         let lxu = lx as u64;
         let lyu = ly as u64;
         let (mut o0, mut o1, mut o2, mut o3) = ([0u32; 5], [0u32; 5], [0u32; 5], [0u32; 5]);
@@ -336,45 +570,32 @@ fn line_sums_half_g(lay: &Layout, openings: &[u8], queries: &[u32], geo: &Geomet
         };
         i += 1;
     }
-    let line = &line[..nq];
+}
+
+/// Second fold over the folded leaves, one half (`lo`/`hi` of G) at a time.
+#[inline(never)]
+fn line_sums_half_g(
+    lay: &Layout,
+    openings: &[u8],
+    queries: &[u32],
+    geo: &Geometry,
+    w: &[F],
+    line0: &[F],
+    line1: &[F],
+    half: usize,
+    terms: &mut [F],
+) -> [F; 5] {
+    let folded_off = lay.c1_leaf + lay.c2_leaf + 64;
+    let nq = queries.len();
+    butterfly_folded_half(openings, lay.opening, folded_off, queries, &geo.inverses, half, terms);
     let w = &w[..nq];
-    let mut out = [F::ZERO; 5];
-    let mut d = DenseDot::new();
-    let mut i = 0;
-    while i < nq {
-        d.push(t0[i], line[i][0]);
-        i += 1;
-    }
-    out[0] = d.finish();
-    let mut d = DenseDot::new();
-    let mut i = 0;
-    while i < nq {
-        d.push(t1[i], line[i][0]);
-        i += 1;
-    }
-    out[1] = d.finish();
-    let mut d = DenseDot::new();
-    let mut i = 0;
-    while i < nq {
-        d.push(t2[i], line[i][1]);
-        i += 1;
-    }
-    out[2] = d.finish();
-    let mut d = DenseDot::new();
-    let mut i = 0;
-    while i < nq {
-        d.push(t3[i], line[i][1]);
-        i += 1;
-    }
-    out[3] = d.finish();
-    let mut d = DenseDot::new();
-    let mut i = 0;
-    while i < nq {
-        d.push(t4[i], w[i]);
-        i += 1;
-    }
-    out[4] = d.finish();
-    out
+    [
+        dot_slice_f(&terms[..nq], line0),
+        dot_slice_f(&terms[nq..2 * nq], line0),
+        dot_slice_f(&terms[2 * nq..3 * nq], line1),
+        dot_slice_f(&terms[3 * nq..4 * nq], line1),
+        dot_slice_f(&terms[4 * nq..5 * nq], w),
+    ]
 }
 
 #[inline(never)]
@@ -389,9 +610,18 @@ pub fn line_sums_and_cubic_g(
     merged: [G; 4],
 ) -> Result<(G, G, G), Error> {
     let lhs1 = cubic_g(alpha[0], merged);
-    let mut terms = filled(5 * queries.len(), F::ZERO)?;
-    let lo = line_sums_half_g(lay, openings, queries, geo, w, line, 0, &mut terms);
-    let hi = line_sums_half_g(lay, openings, queries, geo, w, line, 1, &mut terms);
+    let nq = queries.len();
+    let mut terms = filled(7 * nq, F::ZERO)?;
+    let (work, line_buf) = terms.split_at_mut(5 * nq);
+    let (line0, line1) = line_buf.split_at_mut(nq);
+    let mut i = 0usize;
+    while i < nq {
+        line0[i] = line[i][0];
+        line1[i] = line[i][1];
+        i += 1;
+    }
+    let lo = line_sums_half_g(lay, openings, queries, geo, w, line0, line1, 0, work);
+    let hi = line_sums_half_g(lay, openings, queries, geo, w, line0, line1, 1, work);
     let out = [G::new(lo[0], hi[0]), G::new(lo[1], hi[1]), G::new(lo[2], hi[2]), G::new(lo[3], hi[3])];
     Ok((lhs1, G::new(lo[4], hi[4]), cubic_g(alpha[1], out)))
 }
@@ -471,33 +701,95 @@ pub fn equality_tables(r: &[F]) -> Result<(Vec<F>, Vec<[F; 4]>), Error> {
 }
 
 #[inline(never)]
+fn parse_final_half(final_message: &[u8], len: usize, hi: bool, out: &mut [F]) {
+    let mut rest = &final_message[..40 * len];
+    let off = if hi { 20usize } else { 0usize };
+    let mut j = 0usize;
+    while rest.len() >= 40 && j < len {
+        let (chunk, next) = rest.split_at(40);
+        rest = next;
+        let b = &chunk[off..off + 20];
+        out[j] = F([
+            u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
+            u32::from_le_bytes([b[8], b[9], b[10], b[11]]),
+            u32::from_le_bytes([b[12], b[13], b[14], b[15]]),
+            u32::from_le_bytes([b[16], b[17], b[18], b[19]]),
+        ]);
+        j += 1;
+    }
+}
+
+#[inline(never)]
 pub fn final_message_at_g(final_message: &[u8], eq: &[F]) -> G {
     let len = eq.len();
-    let mut dot_lo = DenseDot::new();
-    let mut j = 0usize;
-    while j < len {
-        dot_lo.push(field_f(final_message, 2 * j), eq[j]);
-        j += 1;
+    if len <= 128 {
+        let mut buf = [F::ZERO; 128];
+        parse_final_half(final_message, len, false, &mut buf[..len]);
+        let lo = dot_slice_f(&buf[..len], eq);
+        parse_final_half(final_message, len, true, &mut buf[..len]);
+        let hi = dot_slice_f(&buf[..len], eq);
+        G::new(lo, hi)
+    } else {
+        let mut dot_lo = DenseDot::new();
+        let mut dot_hi = DenseDot::new();
+        let mut j = 0usize;
+        while j < len {
+            dot_lo.push(field_f(final_message, 2 * j), eq[j]);
+            dot_hi.push(field_f(final_message, 2 * j + 1), eq[j]);
+            j += 1;
+        }
+        G::new(dot_lo.finish(), dot_hi.finish())
     }
-    let lo = dot_lo.finish();
-    let mut dot_hi = DenseDot::new();
-    let mut j = 0usize;
-    while j < len {
-        dot_hi.push(field_f(final_message, 2 * j + 1), eq[j]);
-        j += 1;
-    }
-    G::new(lo, dot_hi.finish())
+}
+
+#[inline(always)]
+fn mle_factor(p0: [u32; 5], p1: [u32; 5], p01: [u32; 5], a0: u32, a1: u32) -> F {
+    let (x0, x1, x01) = (a0 as u64, a1 as u64, mulm(a0, a1) as u64);
+    F([
+        red_u64(1 + p0[0] as u64 * x0 + p1[0] as u64 * x1 + p01[0] as u64 * x01),
+        red_u64(p0[1] as u64 * x0 + p1[1] as u64 * x1 + p01[1] as u64 * x01),
+        red_u64(p0[2] as u64 * x0 + p1[2] as u64 * x1 + p01[2] as u64 * x01),
+        red_u64(p0[3] as u64 * x0 + p1[3] as u64 * x1 + p01[3] as u64 * x01),
+        red_u64(p0[4] as u64 * x0 + p1[4] as u64 * x1 + p01[4] as u64 * x01),
+    ])
 }
 
 /// Query-weight multilinear extension at the final point.
 #[inline(never)]
 pub fn query_weight_mle_pairs(geo: &Geometry, r: &[F], digits: &[[F; 4]], powers: &[F]) -> F {
     let pairs = digits.len();
+    let n = powers.len();
+    let r = &r[..2 * pairs];
+    let digits = &digits[..pairs];
+    let line_z = &geo.line_z[..n];
+    if n <= crate::config::MAX_QUERIES {
+        let mut products = [F::ZERO; crate::config::MAX_QUERIES];
+        let mut i = 0usize;
+        while i < n {
+            let mut node = doublem(line_z[i]);
+            let mut product = F::ONE;
+            let mut q = 0usize;
+            while q < pairs {
+                let a0 = subm(node, 1);
+                node = doublem(node);
+                let a1 = subm(node, 1);
+                if q + 1 < pairs {
+                    node = doublem(node);
+                }
+                let factor = mle_factor(r[2 * q].0, r[2 * q + 1].0, digits[q][3].0, a0, a1);
+                product = if q == 0 { factor } else { product.mul(factor) };
+                q += 1;
+            }
+            products[i] = product;
+            i += 1;
+        }
+        return dot_slice_f(&products[..n], powers);
+    }
     let mut dot = DenseDot::new();
     let mut i = 0;
-    while i < powers.len() {
-        let z = geo.line_z[i];
-        let mut node = doublem(z);
+    while i < n {
+        let mut node = doublem(line_z[i]);
         let mut product = F::ONE;
         let mut q = 0;
         while q < pairs {
@@ -507,17 +799,7 @@ pub fn query_weight_mle_pairs(geo: &Geometry, r: &[F], digits: &[[F; 4]], powers
             if q + 1 < pairs {
                 node = doublem(node);
             }
-            let (x0, x1, x01) = (a0 as u64, a1 as u64, mulm(a0, a1) as u64);
-            let p0 = r[2 * q].0;
-            let p1 = r[2 * q + 1].0;
-            let p01 = digits[q][3].0;
-            let factor = F([
-                red_u64(1 + p0[0] as u64 * x0 + p1[0] as u64 * x1 + p01[0] as u64 * x01),
-                red_u64(p0[1] as u64 * x0 + p1[1] as u64 * x1 + p01[1] as u64 * x01),
-                red_u64(p0[2] as u64 * x0 + p1[2] as u64 * x1 + p01[2] as u64 * x01),
-                red_u64(p0[3] as u64 * x0 + p1[3] as u64 * x1 + p01[3] as u64 * x01),
-                red_u64(p0[4] as u64 * x0 + p1[4] as u64 * x1 + p01[4] as u64 * x01),
-            ]);
+            let factor = mle_factor(r[2 * q].0, r[2 * q + 1].0, digits[q][3].0, a0, a1);
             product = if q == 0 { factor } else { product.mul(factor) };
             q += 1;
         }

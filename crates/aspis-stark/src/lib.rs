@@ -30,11 +30,11 @@ pub mod verify;
 pub mod weights;
 
 pub use crate::hash::Digest32;
-pub use config::{config_ok128, AirBinding, CircuitCounts, Config, RowOffset, ZkLayout};
+pub use config::{config_meta_ok128, config_ok128, AirBinding, CircuitCounts, Config, ConfigMeta, RowOffset, ZkLayout};
 pub use error::{Error, EvalError};
-pub use evaluator::{ConstraintEvaluator, NoZk, ZkWeights};
+pub use evaluator::{ConstraintEvaluator, FlatEvaluator, NoZk, ZkWeights, ZkWeightsMeta};
 
-pub use verify::{verify_explained, Challenges, VerifyStage};
+pub use verify::{verify_explained, verify_flat, Challenges, VerifyStage};
 
 /// Verifies `proof` against the public-input pieces `public` under `cfg`.
 #[inline(never)]

@@ -99,6 +99,8 @@ export interface MerkleProofResult {
 export interface AllowlistTemplateConfig {
   depth?: number;
   secretLen?: number;
+  /** Number of public M31 elements for the optional bound payload (default: `9`; `0` to omit). */
+  boundLen?: number;
   leafDomain?: number;
   nodeDomain?: number;
   /** Prefix witness masking (`FLAG_PREFIX`, default: `true`). */
@@ -114,6 +116,10 @@ export interface AllowlistWitnessInput {
   siblings?: ReadonlyArray<readonly number[]>;
   /** Full list of 10-element leaf digests; when given, `root` and `siblings` are derived automatically. */
   leaves?: ReadonlyArray<readonly number[]>;
+  /** Bound payload as M31 elements (default: zeros of `boundLen`, or encoded from `boundBytes`). */
+  bound?: readonly number[];
+  /** Optional 32-byte payload (e.g. Solana address) automatically encoded to 9 M31 elements. */
+  boundBytes?: Uint8Array;
 }
 
 export interface ClaimTemplateConfig {
@@ -144,6 +150,8 @@ export interface ClaimWitnessInput {
 
 export interface PreimageTemplateConfig {
   len?: number;
+  /** Number of public M31 elements for the optional bound payload (default: `9`; `0` to omit). */
+  boundLen?: number;
   domain?: number;
   /** Prefix witness masking (`FLAG_PREFIX`, default: `true`). */
   masked?: boolean;
@@ -153,11 +161,17 @@ export interface PreimageWitnessInput {
   preimage: readonly number[];
   /** Optional explicit 10-element digest (derived from `preimage` if omitted). */
   digest?: readonly number[];
+  /** Bound payload as M31 elements (default: zeros of `boundLen`, or encoded from `boundBytes`). */
+  bound?: readonly number[];
+  /** Optional 32-byte payload (e.g. Solana address) automatically encoded to 9 M31 elements. */
+  boundBytes?: Uint8Array;
 }
 
 export interface RangeCheckTemplateConfig {
   bits?: number;
   blindingLen?: number;
+  /** Number of public M31 elements for the optional bound payload (default: `9`; `0` to omit). */
+  boundLen?: number;
   domain?: number;
   /** Prefix witness masking (`FLAG_PREFIX`, default: `true`). */
   masked?: boolean;
@@ -170,6 +184,10 @@ export interface RangeCheckWitnessInput {
   max: number;
   /** Optional explicit 10-element commitment (derived from `value` + `blinding` if omitted). */
   commitment?: readonly number[];
+  /** Bound payload as M31 elements (default: zeros of `boundLen`, or encoded from `boundBytes`). */
+  bound?: readonly number[];
+  /** Optional 32-byte payload (e.g. Solana address) automatically encoded to 9 M31 elements. */
+  boundBytes?: Uint8Array;
 }
 
 export interface TemplatesApi {
@@ -186,7 +204,10 @@ export interface TemplatesApi {
   deriveCommitment(value: number, blinding: readonly number[], commitmentDomain?: number): Promise<number[]>;
   allowlist: {
     compile(config?: AllowlistTemplateConfig): Promise<CompiledTemplate>;
-    witness(config: AllowlistTemplateConfig | undefined, input: AllowlistWitnessInput): Promise<TemplateWitnessResult & { root: number[] }>;
+    witness(
+      config: AllowlistTemplateConfig | undefined,
+      input: AllowlistWitnessInput,
+    ): Promise<TemplateWitnessResult & { root: number[]; bound: number[] }>;
   };
   claim: {
     compile(config?: ClaimTemplateConfig): Promise<CompiledTemplate>;
@@ -197,14 +218,17 @@ export interface TemplatesApi {
   };
   preimage: {
     compile(config?: PreimageTemplateConfig): Promise<CompiledTemplate>;
-    witness(config: PreimageTemplateConfig | undefined, input: PreimageWitnessInput): Promise<TemplateWitnessResult & { digest: number[] }>;
+    witness(
+      config: PreimageTemplateConfig | undefined,
+      input: PreimageWitnessInput,
+    ): Promise<TemplateWitnessResult & { digest: number[]; bound: number[] }>;
   };
   rangeCheck: {
     compile(config?: RangeCheckTemplateConfig): Promise<CompiledTemplate>;
     witness(
       config: RangeCheckTemplateConfig | undefined,
       input: RangeCheckWitnessInput,
-    ): Promise<TemplateWitnessResult & { commitment: number[] }>;
+    ): Promise<TemplateWitnessResult & { commitment: number[]; bound: number[] }>;
   };
 }
 
@@ -459,8 +483,17 @@ export interface ProgressEvent {
 }
 
 export interface ProveOptions {
-  /** Optional 32-byte deterministic seed (never reuse across unlinkable proofs). */
+  /**
+   * Optional 32-byte deterministic seed (never reuse across unlinkable proofs).
+   * Makes one attempt; if the masked rank self-check fails, throws `ProveGuardError`
+   * ("the self-check failed for this seed; call again with a fresh seed").
+   */
   seed?: Uint8Array;
+  /**
+   * Optional source of independent fresh 32-byte seeds (one per attempt, up to 8 on `Prove:Guard`).
+   * Omit both `seed` and `seedSource` in normal use to draw fresh seeds via `crypto.getRandomValues`.
+   */
+  seedSource?: () => Uint8Array;
   /** Run fast constraint check before full proving (default: true). */
   checkFirst?: boolean;
   /** Progress callback. */
@@ -469,10 +502,13 @@ export interface ProveOptions {
 
 export interface ProveStats {
   proof: Uint8Array;
+  /** Number of independent proving attempts (`1..=8`). Local diagnostic; do not publish alongside the proof. */
+  attempts: number;
   airId: Uint8Array;
   airIdHex: string;
   proofSha256: Uint8Array;
   proofSha256Hex: string;
+  /** Local proving wall time (ms). Not part of the proof; do not publish alongside it. */
   proveMs: number;
   verifyLocalMs: number;
   memoryBytes: number;
@@ -593,8 +629,15 @@ export interface ProveAndVerifyOptions {
   /** Called as soon as the upload handle is created or updated (persist to localStorage for reload-resume). */
   onHandle?: (handle: UploadHandle) => void;
   onProgress?: (event: ProgressEvent) => void;
-  /** Deterministic 32-byte proving seed (for tests/reproducibility; omit in production). */
+  /**
+   * Deterministic 32-byte proving seed (one attempt; for tests/reproducibility; omit in production).
+   */
   seed?: Uint8Array;
+  /**
+   * Optional source of independent fresh 32-byte seeds (one per attempt, up to 8 on `Prove:Guard`).
+   * Omit both `seed` and `seedSource` in production to draw fresh seeds via `crypto.getRandomValues`.
+   */
+  seedSource?: () => Uint8Array;
   /** Bounded upload concurrency (defaults to client config, 16). */
   concurrency?: number;
   /** Maximum upload retry rounds (default: 4). */
@@ -654,6 +697,8 @@ export interface ProveAndVerifyResult {
   publicHash: Uint8Array;
   publicHashHex: string;
   proof: Uint8Array;
+  /** Number of independent proving attempts (`1..=8`, or `0` when reusing a pre-built `proof`). Local diagnostic; do not publish alongside the proof. */
+  attempts: number;
   proofAccount: Address;
   proofSha256Hex: string;
   returnData?: VerifiedReturnData;

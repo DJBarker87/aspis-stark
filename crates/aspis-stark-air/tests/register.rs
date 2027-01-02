@@ -268,6 +268,8 @@ fn desc(g: Prg, f: impl Fn(&mut Desc)) -> Desc {
     let mut d = Desc {
         version: 1,
         masked: false,
+        declared: None,
+        active: vec![],
         runs: false,
         log_rows: N,
         n_base: 3,
@@ -429,6 +431,52 @@ fn s9_sums() {
         let a = d.program.len() - 1;
         d.program.insert(a, Instr::EmitSum { a: 1 });
     }, Error::ScopeSums);
+}
+
+#[test]
+fn s9_helper_alias() {
+    // Distinct registers both loaded at identity from the same helper column (col 3).
+    rej(PRG, |d| {
+        let pos = d.program.iter().position(|i| matches!(i, Instr::LdCols { col: 3, m: 2, open: 0, .. })).unwrap();
+        let Instr::LdCols { d: reg, .. } = d.program[pos] else { unreachable!() };
+        d.program.splice(pos..=pos, [
+            Instr::LdCol { d: reg, col: 3, open: 0 },
+            Instr::LdCol { d: reg + 1, col: 3, open: 0 },
+        ]);
+    }, Error::ScopeHelperAlias);
+
+    // Same register used for both h1 and h2 in LOGUP and in the S9 tail.
+    rej(PRG, |d| {
+        let mut h1_reg = 0u16;
+        for ins in d.program.iter_mut() {
+            if let Instr::LogUp { lch, .. } = ins {
+                h1_reg = lch[0].2;
+                lch[1].2 = h1_reg;
+            }
+        }
+        let tail_fma = d.program.len() - 3;
+        if let Instr::Fma { b, .. } = &mut d.program[tail_fma] {
+            *b = h1_reg;
+        }
+    }, Error::ScopeHelperAlias);
+
+    // LdCols followed by overwriting h2 with the same helper column as h1.
+    rej(PRG, |d| {
+        let pos = d.program.iter().position(|i| matches!(i, Instr::LdCols { col: 3, m: 2, open: 0, .. })).unwrap();
+        let Instr::LdCols { d: reg, .. } = d.program[pos] else { unreachable!() };
+        d.program.insert(pos + 1, Instr::LdCol { d: reg + 1, col: 3, open: 0 });
+    }, Error::ScopeHelperAlias);
+
+    // Reversed distinct helper columns (col 4 and col 3) still register.
+    let d = desc(PRG, |d| {
+        let pos = d.program.iter().position(|i| matches!(i, Instr::LdCols { col: 3, m: 2, open: 0, .. })).unwrap();
+        let Instr::LdCols { d: reg, .. } = d.program[pos] else { unreachable!() };
+        d.program.splice(pos..=pos, [
+            Instr::LdCol { d: reg, col: 4, open: 0 },
+            Instr::LdCol { d: reg + 1, col: 3, open: 0 },
+        ]);
+    });
+    register(&encode(&d)).unwrap();
 }
 
 #[test]
@@ -670,6 +718,310 @@ fn v2_tampered_schedule() {
     x[e0..e0 + RUN_ENTRY_BYTES].copy_from_slice(&second);
     x[e0 + RUN_ENTRY_BYTES..e0 + 2 * RUN_ENTRY_BYTES].copy_from_slice(&first);
     assert!(validate(&vb).is_ok() && rejects(&x));
+}
+
+/// B3: `register` enforces `public_buffer_len(air) <= MAX_PUBLIC_INPUT_BYTES` (10,239 B),
+/// making Rust registration strictly narrower than the Lean bytecode predicate (which bounds
+/// only `n_pub <= 4096`). Both boundary vectors (10,236 B) and over-limit divergence vectors
+/// (10,240 B, 10,412 B, 81,920 B) are checked against the transcribed Lean predicates and
+/// against `tests/vectors/b3_public_input_delta.tsv`.
+#[test]
+fn b3_public_input_buffer_limit_stricter_than_lean() {
+    use aspis_stark_air::format::{MAX_PUBLIC_INPUT_BYTES, PUB_BASE, PUB_BIT, PUB_EXT};
+    use aspis_stark_air::{config_ok128, view};
+
+    let mut no_table = desc(PRG, |_| {});
+    no_table.tables.clear();
+    no_table.rowsets.clear();
+    let mut p = Prog::new();
+    let c = p.ldcol(0, 0);
+    p.emit(c);
+    no_table.n_regs = p.next;
+    no_table.program = p.instrs;
+    no_table.fill_counts();
+
+    let make_case = |n_bit: usize, n_base: usize, n_ext: usize| -> Vec<u8> {
+        let mut d = if n_bit > 0 {
+            desc(PRG, |_| {})
+        } else {
+            no_table.clone()
+        };
+        d.pub_types.clear();
+        d.pub_types.resize(n_bit, PUB_BIT);
+        d.pub_types.extend(std::iter::repeat(PUB_BASE).take(n_base));
+        d.pub_types.extend(std::iter::repeat(PUB_EXT).take(n_ext));
+        d.fill_counts();
+        encode(&d)
+    };
+
+    // (n_bit, n_base, n_ext, expected_pub_bytes, expected_lean_accept, expected_rust_accept)
+    let cases: &[(usize, usize, usize, usize, bool, bool)] = &[
+        // Boundary accepted by both Lean and Rust (largest multiple of 4 <= 10,239).
+        (1, 2_558, 0, 10_236, true, true),
+        // Mixed boundary accepted by both Lean and Rust: 1 bit + 3 base + 511 ext = 10,236 B.
+        (1, 3, 511, 10_236, true, true),
+        // 1 byte past CPI limit (4 B granularity): 2,560 small inputs = 10,240 B.
+        (1, 2_559, 0, 10_240, true, false),
+        // Extension-only over limit: 512 ext inputs = 10,240 B.
+        (0, 0, 512, 10_240, true, false),
+        // Mixed over limit: 1 bit + 4 base + 511 ext = 10,240 B.
+        (1, 4, 511, 10_240, true, false),
+        // Review-B finding case: 2,603 small inputs = 10,412 B.
+        (1, 2_602, 0, 10_412, true, false),
+        // Format maximum (4,096 ext inputs = 81,920 B).
+        (0, 0, 4_096, 81_920, true, false),
+    ];
+
+    let mut tsv = String::new();
+    for (idx, &(n_bit, n_base, n_ext, pub_bytes, lean_ok, rust_ok)) in cases.iter().enumerate() {
+        let bytes = make_case(n_bit, n_base, n_ext);
+        assert_eq!(pub_bytes, 4 * (n_bit + n_base) + 20 * n_ext);
+        assert_eq!(pub_bytes <= MAX_PUBLIC_INPUT_BYTES, rust_ok);
+
+        // `validate`, `config_ok128`, and Lean scope predicates `s8..s11` all accept.
+        assert!(validate(&bytes).is_ok(), "case {idx}: validate failed");
+        let air = view(&bytes).unwrap();
+        assert_eq!(aspis_stark_air::air::public_buffer_len(&air), pub_bytes);
+        assert!(config_ok128(&air), "case {idx}: config_ok128 failed");
+        let dd = decode(&bytes).unwrap();
+        let lean = lean_scope::s8(&dd)
+            && lean_scope::s9(&dd)
+            && lean_scope::s10(&dd)
+            && lean_scope::s11(&dd);
+        assert_eq!(lean, lean_ok, "case {idx}: lean scope mismatch");
+
+        let got = register(&bytes);
+        if rust_ok {
+            assert!(got.is_ok(), "case {idx}: expected register Ok, got {got:?}");
+        } else {
+            assert_eq!(
+                got,
+                Err(Error::PublicTypes),
+                "case {idx}: expected Err(Error::PublicTypes)"
+            );
+        }
+
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        tsv.push_str(&format!("{idx}\t{lean_ok}\t{rust_ok}\t{pub_bytes}\t{hex}\n"));
+    }
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/vectors/b3_public_input_delta.tsv");
+    if std::env::var_os("UPDATE_B3_VECTORS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &tsv).unwrap();
+    }
+    let stored = std::fs::read_to_string(&path).expect("read b3_public_input_delta.tsv");
+    assert_eq!(stored, tsv, "b3_public_input_delta.tsv out of sync");
+}
+
+/// Build a description for S12 testing where `sumcheck_degree` is set to the
+/// base valid degree before applying the domain mutation `f`.
+fn desc_s12(f: impl Fn(&mut Desc)) -> Desc {
+    let mut d = desc(PRG, |_| {});
+    f(&mut d);
+    d.fill_counts();
+    d
+}
+
+fn rej_s12(f: impl Fn(&mut Desc)) {
+    let b = encode(&desc_s12(f));
+    assert_eq!(validate(&b).err(), Some(Error::ScopeDomains));
+    assert_eq!(register(&b).err(), Some(Error::ScopeDomains));
+}
+
+/// Rule S12: bad transcript domains are rejected with `Error::ScopeDomains` by
+/// both `validate` and `register`.
+#[test]
+fn s12_bad_domains_refused() {
+    // Opening domain matching Merkle parent: 33 bytes starting with [0x52, 2].
+    let mut parent_open = vec![0u8; 33];
+    parent_open[0] = 0x52;
+    parent_open[1] = 2;
+    rej_s12(|d| d.protocol.opening_domain = parent_open.clone());
+
+    // Opening domain too short (1..=4 bytes -> opening_size 34..=37 overlaps short requests).
+    for len in 1..=4 {
+        rej_s12(|d| d.protocol.opening_domain = vec![0x41; len]);
+    }
+
+    // Opening domain matching Merkle leaves: C1 (162), C2 (194), folded (194).
+    let leaf_cases: &[(usize, [u8; 2])] = &[
+        (34 + 16 * 3 + 80 * 1 - 33, [0x10, 0x71]),
+        (34 + 80 * 2 - 33, [0x10, 0xf1]),
+        (194 - 33, [0x10, 0x72]),
+    ];
+    for &(olen, tag) in leaf_cases {
+        let mut dom = vec![0x33u8; olen];
+        dom[0] = tag[0];
+        dom[1] = tag[1];
+        rej_s12(|d| d.protocol.opening_domain = dom.clone());
+    }
+
+    // Opening domain matching framed row lengths (38, 39, 59, 71, 78, 118, 278).
+    for &flen in &[38usize, 39, 59, 71, 78, 118, 278] {
+        rej_s12(|d| d.protocol.opening_domain = vec![0x42; flen - 33]);
+    }
+
+    // Seed domain over 160 bytes is already rejected by rule 2 (`Error::Protocol`).
+    let over_seed = encode(&desc_s12(|d| d.protocol.seed_domain = vec![0x43; 161]));
+    assert_eq!(validate(&over_seed).err(), Some(Error::Protocol));
+    assert_eq!(register(&over_seed).err(), Some(Error::Protocol));
+
+    // Bound seed matching a framed length (pub_bytes = 4 -> 118 - 69 - 4 = 45).
+    rej_s12(|d| d.protocol.seed_domain = vec![0x44; 45]);
+
+    // Unbound seed matching a framed length (pub_bytes = 4 -> 78 - 37 - 4 = 37).
+    rej_s12(|d| d.protocol.seed_domain = vec![0x44; 37]);
+
+    // Unbound seed matching Merkle parent (66 - 37 - 4 = 25, prefix [0x52, 2]).
+    let mut parent_seed = vec![0u8; 25];
+    parent_seed[0] = 0x52;
+    parent_seed[1] = 2;
+    rej_s12(|d| d.protocol.seed_domain = parent_seed.clone());
+
+    // Bound seed matching C1 leaf (162 - 69 - 4 = 89, prefix [0x10, 0x71]).
+    let mut c1_seed = vec![0u8; 89];
+    c1_seed[0] = 0x10;
+    c1_seed[1] = 0x71;
+    rej_s12(|d| d.protocol.seed_domain = c1_seed.clone());
+
+    // Bound seed colliding with opening (same length and first two bytes).
+    // seed_len = 25, pub_bytes = 4 -> bound_seed_size = 98 -> opening_len = 65.
+    rej_s12(|d| {
+        d.protocol.seed_domain = b"AA_bound_seed_domain_25__".to_vec();
+        d.protocol.opening_domain = vec![b'A'; 65];
+    });
+
+    // Unbound seed colliding with opening (same length and first two bytes).
+    // seed_len = 25, pub_bytes = 4 -> unbound_seed_size = 66 -> opening_len = 33.
+    rej_s12(|d| {
+        d.protocol.seed_domain = b"BB_unbound_seed_domain25_".to_vec();
+        d.protocol.opening_domain = vec![b'B'; 33];
+    });
+
+    // One-byte seed domain: second byte is the binding flag (0 for unbound, 1 for bound).
+    // With pub_bytes = 28 (7 small publics), unbound_seed_size = 1 + 37 + 28 = 66.
+    // Prefix [0x52, 0] != [0x52, 2], so that is allowed; set opening to 33 bytes starting [0x52, 0].
+    rej_s12(|d| {
+        d.pub_types = vec![1; 7];
+        d.protocol.seed_domain = vec![0x52];
+        let mut o = vec![0u8; 33];
+        o[0] = 0x52;
+        o[1] = 0;
+        d.protocol.opening_domain = o;
+    });
+}
+
+/// Rule S12 accepts payments, fixtures, and all four ready-made circuit domain sets,
+/// and agrees with the Lean `s12` predicate on the committed S12 vector corpus.
+#[test]
+fn s12_accepted_domains_and_vectors() {
+    // 33-byte opening domain starting with 0x55 (payment prefix) is accepted.
+    let mut d = desc(PRG, |d| {
+        d.protocol.seed_domain = b"UNPROVED:R1:PRIVATE-SALTED:SEMANTIC:FEE:V2v2-f5h-a2t-gaff-b21-q21-nk1".to_vec();
+        d.protocol.opening_domain = b"UNPROVED:V2:F5G:PRIVATE-SALTED:P3".to_vec();
+        d.protocol.variant = 2;
+    });
+    let bytes = encode(&d);
+    register(&bytes).unwrap();
+    let dec = decode(&bytes).unwrap();
+    assert_eq!(dec.protocol.seed_domain, d.protocol.seed_domain);
+    assert_eq!(dec.protocol.opening_domain, d.protocol.opening_domain);
+    assert_eq!(dec.protocol.variant, 2);
+
+    // Test fixture domains (Fibonacci / Poseidon2 chain).
+    d.protocol.seed_domain = b"ASPIS-STARK:TEST:SEED".to_vec();
+    d.protocol.opening_domain = b"ASPIS-STARK:TEST:OPENING".to_vec();
+    d.protocol.variant = 1;
+    let bytes = encode(&d);
+    register(&bytes).unwrap();
+
+    // Four ready-made circuit templates (preimage=10, range_check=12, allowlist=10, claim=29 public inputs).
+    for &(name, n_pub) in &[("preimage", 10usize), ("range_check", 12), ("allowlist", 10), ("claim", 29)] {
+        let b = encode(&desc(PRG, |d| {
+            d.pub_types = vec![1; n_pub];
+            d.protocol.seed_domain = b"ASPIS-STARK:CIRCUIT:SEED".to_vec();
+            d.protocol.opening_domain = b"ASPIS-STARK:CIRCUIT:OPENING".to_vec();
+            d.protocol.variant = 1;
+        }));
+        register(&b).unwrap_or_else(|e| panic!("ready-made circuit {name} rejected: {e:?}"));
+    }
+
+    // Committed Rust-vs-Lean S12 vector corpus (`tests/vectors/s12_domains.tsv`).
+    let make_tag = |len: usize, b0: u8, b1: u8| {
+        let mut v = vec![0x33u8; len];
+        v[0] = b0;
+        v[1] = b1;
+        v
+    };
+    let vectors: Vec<(&str, usize, Vec<u8>, Vec<u8>, bool)> = vec![
+        ("default_test_domains", 1, b"aspis-stark-air test seed".to_vec(), b"aspis-stark-air test opening".to_vec(), true),
+        ("payment_domains", 1, b"UNPROVED:R1:PRIVATE-SALTED:SEMANTIC:FEE:V2v2-f5h-a2t-gaff-b21-q21-nk1".to_vec(), b"UNPROVED:V2:F5G:PRIVATE-SALTED:P3".to_vec(), true),
+        ("fixture_domains", 1, b"ASPIS-STARK:TEST:SEED".to_vec(), b"ASPIS-STARK:TEST:OPENING".to_vec(), true),
+        ("template_preimage_domains", 10, b"ASPIS-STARK:CIRCUIT:SEED".to_vec(), b"ASPIS-STARK:CIRCUIT:OPENING".to_vec(), true),
+        ("template_range_check_domains", 12, b"ASPIS-STARK:CIRCUIT:SEED".to_vec(), b"ASPIS-STARK:CIRCUIT:OPENING".to_vec(), true),
+        ("template_claim_domains", 29, b"ASPIS-STARK:CIRCUIT:SEED".to_vec(), b"ASPIS-STARK:CIRCUIT:OPENING".to_vec(), true),
+        ("equal_len_distinct_prefix", 1, b"AA_bound_seed_domain_25__".to_vec(), vec![b'B'; 65], true),
+        ("open_33_non_parent_prefix", 1, b"aspis-stark-air test seed".to_vec(), make_tag(33, 0x55, 2), true),
+        ("open_len_7_past_frames", 1, b"aspis-stark-air test seed".to_vec(), b"1234567".to_vec(), true),
+        ("seed_25_non_parent_prefix", 1, vec![0x52; 25], b"aspis-stark-air test opening".to_vec(), true),
+        ("seed_1byte_non_colliding", 7, vec![0x52], make_tag(33, 0x52, 1), true),
+        ("seed_len_160_max", 1, vec![b'x'; 160], b"aspis-stark-air test opening".to_vec(), true),
+        ("open_merkle_parent_66", 1, b"aspis-stark-air test seed".to_vec(), make_tag(33, 0x52, 2), false),
+        ("open_short_len_1", 1, b"aspis-stark-air test seed".to_vec(), vec![0x41; 1], false),
+        ("open_short_len_4", 1, b"aspis-stark-air test seed".to_vec(), vec![0x41; 4], false),
+        ("open_frame_38", 1, b"aspis-stark-air test seed".to_vec(), b"12345".to_vec(), false),
+        ("open_frame_39", 1, b"aspis-stark-air test seed".to_vec(), b"123456".to_vec(), false),
+        ("open_frame_59", 1, b"aspis-stark-air test seed".to_vec(), vec![0x42; 26], false),
+        ("open_frame_71", 1, b"aspis-stark-air test seed".to_vec(), vec![0x42; 38], false),
+        ("open_frame_78", 1, b"aspis-stark-air test seed".to_vec(), vec![0x42; 45], false),
+        ("open_frame_118", 1, b"aspis-stark-air test seed".to_vec(), vec![0x42; 85], false),
+        ("open_frame_278", 1, b"aspis-stark-air test seed".to_vec(), vec![0x42; 245], false),
+        ("open_c1_leaf_162", 1, b"aspis-stark-air test seed".to_vec(), make_tag(129, 0x10, 0x71), false),
+        ("open_c2_leaf_194", 1, b"aspis-stark-air test seed".to_vec(), make_tag(161, 0x10, 0xf1), false),
+        ("open_folded_leaf_194", 1, b"aspis-stark-air test seed".to_vec(), make_tag(161, 0x10, 0x72), false),
+        ("bound_seed_frame_118", 1, vec![0x44; 45], b"aspis-stark-air test opening".to_vec(), false),
+        ("unbound_seed_frame_78", 1, vec![0x44; 37], b"aspis-stark-air test opening".to_vec(), false),
+        ("unbound_seed_parent_66", 1, make_tag(25, 0x52, 2), b"aspis-stark-air test opening".to_vec(), false),
+        ("bound_seed_c1_leaf_162", 1, make_tag(89, 0x10, 0x71), b"aspis-stark-air test opening".to_vec(), false),
+        ("bound_seed_eq_open", 1, b"AA_bound_seed_domain_25__".to_vec(), vec![b'A'; 65], false),
+        ("unbound_seed_eq_open", 1, b"BB_unbound_seed_domain25_".to_vec(), vec![b'B'; 33], false),
+        ("seed_1byte_unbound_eq_open", 7, vec![0x52], make_tag(33, 0x52, 0), false),
+        ("seed_1byte_bound_eq_open", 1, vec![0x52], make_tag(37 + 4, 0x52, 1), false),
+    ];
+
+    let mut tsv = String::new();
+    for (idx, (label, n_pub, s, o, want)) in vectors.into_iter().enumerate() {
+        let cand = desc_s12(|d| {
+            d.pub_types = vec![1; n_pub];
+            d.protocol.seed_domain = s.clone();
+            d.protocol.opening_domain = o.clone();
+        });
+        assert_eq!(lean_scope::s12(&cand), want, "vector {idx} ({label}) lean s12 mismatch");
+        let enc = encode(&cand);
+        let dec = decode(&enc).unwrap();
+        assert_eq!(dec.protocol.seed_domain, s, "vector {idx} ({label}) seed decode");
+        assert_eq!(dec.protocol.opening_domain, o, "vector {idx} ({label}) opening decode");
+        let got = register(&enc);
+        if want {
+            assert!(got.is_ok(), "vector {idx} ({label}) expected Ok, got {got:?}");
+        } else {
+            assert_eq!(got, Err(Error::ScopeDomains), "vector {idx} ({label}) expected ScopeDomains");
+            assert_eq!(validate(&enc), Err(Error::ScopeDomains), "vector {idx} ({label}) validate expected ScopeDomains");
+        }
+        let hex: String = enc.iter().map(|b| format!("{b:02x}")).collect();
+        tsv.push_str(&format!("{idx}\t{want}\t{label}\t{hex}\n"));
+    }
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/vectors/s12_domains.tsv");
+    if std::env::var_os("UPDATE_S12_VECTORS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &tsv).unwrap();
+    }
+    let stored = std::fs::read_to_string(&path).expect("read s12_domains.tsv");
+    assert_eq!(stored, tsv, "s12_domains.tsv out of sync");
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {

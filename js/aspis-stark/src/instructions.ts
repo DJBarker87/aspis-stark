@@ -17,6 +17,7 @@ import {
   SOURCE_INLINE,
   SYSTEM_PROGRAM_ID,
   TAG_CALLER_CHECK,
+  TAG_CALLER_DELEGATE,
   TAG_REGISTER_AIR,
   TAG_UPLOAD_CLOSE,
   TAG_UPLOAD_WRITE,
@@ -228,6 +229,9 @@ export function buildVerifyInstruction(params: {
 
 /**
  * Example caller `CHECK` (`[0x01] || airId (32) || source (1) || rest`).
+ * `authority` must sign and either own `recordAccount`
+ * (`create_with_seed(authority, RECORD_SEED, programs.caller) == recordAccount`)
+ * or equal the single-use delegate stored via `callerDelegateInstruction`.
  */
 export function callerCheckInstruction(params: {
   programs: ProgramIds;
@@ -235,6 +239,7 @@ export function callerCheckInstruction(params: {
   airAccount: Address;
   proofAccount: Address;
   recordAccount: Address;
+  authority: Address;
   publicSource:
     | { kind: 'fib'; bytes: Uint8Array }
     | { kind: 'inline'; bytes: Uint8Array }
@@ -245,6 +250,7 @@ export function callerCheckInstruction(params: {
     { address: params.airAccount, role: AccountRole.READONLY },
     { address: params.proofAccount, role: AccountRole.READONLY },
     { address: params.recordAccount, role: AccountRole.WRITABLE },
+    { address: params.authority, role: AccountRole.READONLY_SIGNER },
   ];
   let data: Uint8Array;
   if (params.publicSource.kind === 'fib') {
@@ -272,6 +278,28 @@ export function callerCheckInstruction(params: {
   return {
     programAddress: params.programs.caller,
     accounts,
+    data,
+  };
+}
+
+/**
+ * Example caller `DELEGATE` (`[0x02] || delegate (32)`): authorizes `delegate`
+ * (or revokes when `delegate` is the all-zero address) to execute `CHECK` once
+ * against `owner`'s record account.
+ */
+export function callerDelegateInstruction(params: {
+  callerProgram: Address;
+  recordAccount: Address;
+  owner: Address;
+  delegate: Address;
+}): Instruction {
+  const data = concatBytes(new Uint8Array([TAG_CALLER_DELEGATE]), addressToBytes(params.delegate));
+  return {
+    programAddress: params.callerProgram,
+    accounts: [
+      { address: params.recordAccount, role: AccountRole.WRITABLE },
+      { address: params.owner, role: AccountRole.READONLY_SIGNER },
+    ],
     data,
   };
 }

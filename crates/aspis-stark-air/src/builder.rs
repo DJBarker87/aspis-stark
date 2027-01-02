@@ -158,11 +158,28 @@ pub struct LaneTerm {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Positions {
+    /// First block, stride in blocks, number of rounds.
+    Pairs(Vec<(u16, u16, u8)>),
+    Table(Vec<u16>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredMask {
+    pub positions: Positions,
+    /// One boundary word per block of sixteen coefficients.
+    pub boundary: Vec<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Desc {
+    pub declared: Option<DeclaredMask>,
     /// Format version: 1, or 2 for compiled copy tables, `LANES` and prefix masking.
     pub version: u16,
     /// Version 2 prefix masking (flag `FLAG_PREFIX`).
     pub masked: bool,
+    /// Half-open active intervals. Empty uses the original implicit layout.
+    pub active: Vec<(u32, u32)>,
     /// Version 2 run-encoded copy tables (flag `FLAG_RUNS`). The flag
     /// `FLAG_LANES` is set exactly when the program has a `LANES`.
     pub runs: bool,
@@ -207,7 +224,12 @@ impl Desc {
     /// version-1 description is rejected, not dropped).
     pub fn flags(&self) -> u16 {
         let lanes = self.program.iter().any(|i| matches!(i, Instr::Lanes { .. }));
-        (self.masked as u16) * FLAG_PREFIX + (lanes as u16) * FLAG_LANES + (self.runs as u16) * FLAG_RUNS
+        let layout = match self.active.as_slice() {
+            [] => 0,
+            [(0, _)] => FLAG_INTERVAL,
+            _ => FLAG_ACTIVE_RUNS,
+        };
+        layout + (self.declared.is_some() as u16) * FLAG_DECLARED + (self.masked as u16) * FLAG_PREFIX + (lanes as u16) * FLAG_LANES + (self.runs as u16) * FLAG_RUNS
     }
 
     /// The same AIR as a version-2 description: the table is encoded as runs
@@ -552,6 +574,31 @@ pub fn encode(desc: &Desc) -> Vec<u8> {
             p32(o, op.param);
         }
         o.extend_from_slice(&desc.tau);
+        if let Some(mask) = &desc.declared {
+            p8(o, matches!(mask.positions, Positions::Table(_)) as u8);
+            let mut words = mask.boundary.clone();
+            words.sort_unstable();
+            words.dedup();
+            // Invalid sizes always produce an invalid dictionary count.
+            let valid = desc.log_rows >= 4 && desc.log_rows <= 16
+                && mask.boundary.len() == 1 << (desc.log_rows - 4) && words.len() <= 16;
+            p8(o, if valid { words.len() as u8 } else { 0 });
+            for &word in &words { p16(o, word); }
+            for word in &mask.boundary { p8(o, words.binary_search(word).unwrap() as u8); }
+            match &mask.positions {
+                Positions::Pairs(pairs) => for &(start, stride, count) in pairs {
+                    p16(o, start);
+                    p16(o, stride);
+                    p8(o, count);
+                },
+                Positions::Table(js) => for &j in js { p16(o, j); },
+            }
+        }
+        match desc.active.as_slice() {
+            [] => (),
+            [(0, end)] => p32(o, *end),
+            ranges => for &(a, b) in ranges { p32(o, a); p32(o, b); },
+        }
     }
     {
         let o = &mut secs[SEC_PROTOCOL];
@@ -712,33 +759,39 @@ pub fn encode(desc: &Desc) -> Vec<u8> {
     out
 }
 
-struct Rd<'a> {
-    b: &'a [u8],
+#[derive(Clone, Copy)]
+struct Cursor {
     at: usize,
     end: usize,
 }
 
-impl<'a> Rd<'a> {
-    fn u8(&mut self) -> Result<u8, Error> {
+impl Cursor {
+    fn new(at: usize, len: usize) -> Self {
+        Cursor { at, end: at + len }
+    }
+    fn u8(&mut self, b: &[u8]) -> Result<u8, Error> {
         if self.at + 1 > self.end {
             return Err(Error::Truncated);
         }
+        let v = b[self.at];
         self.at += 1;
-        Ok(self.b[self.at - 1])
+        Ok(v)
     }
-    fn u16(&mut self) -> Result<u16, Error> {
+    fn u16(&mut self, b: &[u8]) -> Result<u16, Error> {
         if self.at + 2 > self.end {
             return Err(Error::Truncated);
         }
+        let v = rd_u16(b, self.at);
         self.at += 2;
-        Ok(rd_u16(self.b, self.at - 2))
+        Ok(v)
     }
-    fn u32(&mut self) -> Result<u32, Error> {
+    fn u32(&mut self, b: &[u8]) -> Result<u32, Error> {
         if self.at + 4 > self.end {
             return Err(Error::Truncated);
         }
+        let v = rd_u32(b, self.at);
         self.at += 4;
-        Ok(rd_u32(self.b, self.at - 4))
+        Ok(v)
     }
     fn done(&self) -> Result<(), Error> {
         if self.at == self.end {
@@ -749,164 +802,497 @@ impl<'a> Rd<'a> {
     }
 }
 
-fn decode_instr(r: &mut Rd) -> Result<Instr, Error> {
-    let op = r.u8()?;
-    Ok(match op {
-        OP_ADD => Instr::Add { d: r.u16()?, a: r.u16()?, b: r.u16()? },
-        OP_SUB => Instr::Sub { d: r.u16()?, a: r.u16()?, b: r.u16()? },
-        OP_MUL => Instr::Mul { d: r.u16()?, a: r.u16()?, b: r.u16()? },
-        OP_SQR => Instr::Sqr { d: r.u16()?, a: r.u16()? },
-        OP_SQSUB => Instr::SqSub { d: r.u16()?, a: r.u16()? },
-        OP_MULC => Instr::MulC { d: r.u16()?, a: r.u16()?, k: r.u32()? },
-        OP_ADDC => Instr::AddC { d: r.u16()?, a: r.u16()?, k: r.u32()? },
-        OP_FMA => Instr::Fma { d: r.u16()?, a: r.u16()?, b: r.u16()?, c: r.u16()? },
-        OP_PACK4 => Instr::Pack4 { d: r.u16()?, v: [r.u16()?, r.u16()?, r.u16()?, r.u16()?] },
-        OP_PMA => Instr::Pma {
-            d: r.u16()?,
-            acc: r.u16()?,
-            s: r.u16()?,
-            v: [r.u16()?, r.u16()?, r.u16()?, r.u16()?],
-        },
-        OP_SUM => {
-            let d = r.u16()?;
-            let m = r.u8()?;
-            let mut v = Vec::new();
-            for _ in 0..m {
-                v.push(r.u16()?);
-            }
-            Instr::Sum { d, r: v }
+fn decode_u8_vec(b: &[u8], r: &mut Cursor, n: usize) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n && err.is_none() {
+        match r.u8(b) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
         }
-        OP_LINC => {
-            let d = r.u16()?;
-            let m = r.u8()?;
-            let mut v = Vec::new();
-            for _ in 0..m {
-                v.push((r.u16()?, r.u32()?));
-            }
-            Instr::Linc { d, t: v }
-        }
-        OP_LDCOL => Instr::LdCol { d: r.u16()?, col: r.u16()?, open: r.u8()? },
-        OP_LDCOLS => Instr::LdCols { d: r.u16()?, col: r.u16()?, m: r.u16()?, open: r.u8()? },
-        OP_LDPUB => Instr::LdPub { d: r.u16()?, p: r.u16()? },
-        OP_LDCH => Instr::LdCh { d: r.u16()?, i: r.u16()? },
-        OP_LDCHS => Instr::LdChs { d: r.u16()?, i: r.u16()?, m: r.u16()? },
-        OP_LDK => Instr::LdK { d: r.u16()?, k: r.u32()? },
-        OP_MULP => Instr::MulP { d: r.u16()?, a: r.u16()?, p: r.u16()? },
-        OP_SEL => Instr::Sel { d: r.u16()?, p: r.u16()?, a: r.u16()?, b: r.u16()? },
-        OP_EMIT => Instr::Emit { a: r.u16()? },
-        OP_EMITSUM => Instr::EmitSum { a: r.u16()? },
-        OP_SELPROD => Instr::SelProd { d: r.u16()?, first: r.u8()?, len: r.u8()? },
-        OP_ROWSEL => Instr::RowSel { d: r.u16()?, row: r.u32()? },
-        OP_SELSUM => Instr::SelSum { d: r.u16()?, set: r.u8()?, hi: r.u16()?, lo: r.u16()? },
-        OP_DOTS => {
-            let d = r.u16()?;
-            let m = r.u8()?;
-            let k = r.u8()?;
-            let flags = r.u8()?;
-            let mut t = Vec::new();
-            for _ in 0..m {
-                t.push(DotTerm { src: r.u16()?, br: r.u32()?, gate: r.u8()?, gate_pub: r.u16()? });
-            }
-            Instr::Dots { d, k, flags, t }
-        }
-        OP_LANES => {
-            let d = r.u16()?;
-            let m = r.u8()?;
-            let mut t = Vec::new();
-            for _ in 0..m {
-                t.push(LaneTerm { r: r.u16()?, sr: r.u32()?, gate: r.u8()?, gate_pub: r.u16()? });
-            }
-            Instr::Lanes { d, t }
-        }
-        OP_POS2 => Instr::Pos2 {
-            d: r.u16()?,
-            z: r.u16()?,
-            s: r.u16()?,
-            x: r.u16()?,
-            u: r.u16()?,
-            blk: r.u16()?,
-            loc: r.u16()?,
-            rate: r.u8()?,
-        },
-        OP_LOGUP => {
-            let d = r.u16()?;
-            let tbl = r.u8()?;
-            let k = r.u8()?;
-            let z = r.u16()?;
-            let hi = r.u16()?;
-            let lo = r.u16()?;
-            let act = r.u16()?;
-            let mut lch = Vec::new();
-            for _ in 0..k {
-                lch.push((r.u16()?, r.u16()?, r.u16()?));
-            }
-            Instr::LogUp { d, tbl, z, hi, lo, act, lch }
-        }
-        _ => return Err(Error::Opcode),
-    })
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
 }
 
-/// Parse the grammar of section 3 without the semantic checks of `validate`.
-pub fn decode(b: &[u8]) -> Result<Desc, Error> {
-    let air = crate::air::view(b)?;
-    let sec = |s: usize| Rd { b, at: air.sec_start[s], end: air.sec_start[s] + air.sec_len[s] };
-    let mut r = sec(SEC_SHAPE);
-    let log_rows = r.u8()?;
-    let n_base = r.u16()?;
-    let n_c2 = r.u16()?;
-    let n_c1 = r.u16()?;
-    let n_open = r.u8()?;
-    let mut openings = Vec::new();
-    for _ in 0..n_open {
-        openings.push(Opening { kind: r.u8()?, param: r.u32()? });
+fn decode_u16_vec(b: &[u8], r: &mut Cursor, n: usize) -> Result<Vec<u16>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n && err.is_none() {
+        match r.u16(b) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
     }
-    let mut tau = Vec::new();
-    for _ in 0..log_rows / 2 {
-        tau.push(r.u8()?);
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
     }
-    r.done()?;
-    let mut r = sec(SEC_PROTOCOL);
-    let log_blowup = r.u8()?;
-    let queries = r.u8()?;
-    let query_blocks = r.u8()?;
-    let query_draws = r.u16()?;
-    let ood_points = r.u8()?;
-    let ood_max_attempts = r.u8()?;
-    let sumcheck_degree = r.u8()?;
-    let pre_c2 = r.u8()?;
-    let post_c2 = r.u8()?;
-    let zk_flag = r.u8()?;
-    let mask = r.u16()?;
-    let zk = match zk_flag {
-        0 if mask == 0 => None,
-        1 => Some(mask),
-        _ => return Err(Error::Protocol),
+}
+
+fn decode_u32_vec(b: &[u8], r: &mut Cursor, n: usize) -> Result<Vec<u32>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n && err.is_none() {
+        match r.u32(b) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_one_linc_term(b: &[u8], r: &mut Cursor) -> Result<(u16, u32), Error> {
+    let reg = r.u16(b)?;
+    let k = r.u32(b)?;
+    Ok((reg, k))
+}
+
+fn decode_linc_terms(b: &[u8], r: &mut Cursor, m: usize) -> Result<Vec<(u16, u32)>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < m && err.is_none() {
+        match decode_one_linc_term(b, r) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_one_dot_term(b: &[u8], r: &mut Cursor) -> Result<DotTerm, Error> {
+    let src = r.u16(b)?;
+    let br = r.u32(b)?;
+    let gate = r.u8(b)?;
+    let gate_pub = r.u16(b)?;
+    Ok(DotTerm { src, br, gate, gate_pub })
+}
+
+fn decode_dot_terms(b: &[u8], r: &mut Cursor, m: usize) -> Result<Vec<DotTerm>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < m && err.is_none() {
+        match decode_one_dot_term(b, r) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_one_lane_term(b: &[u8], r: &mut Cursor) -> Result<LaneTerm, Error> {
+    let reg = r.u16(b)?;
+    let sr = r.u32(b)?;
+    let gate = r.u8(b)?;
+    let gate_pub = r.u16(b)?;
+    Ok(LaneTerm { r: reg, sr, gate, gate_pub })
+}
+
+fn decode_lane_terms(b: &[u8], r: &mut Cursor, m: usize) -> Result<Vec<LaneTerm>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < m && err.is_none() {
+        match decode_one_lane_term(b, r) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_one_logup_lch(b: &[u8], r: &mut Cursor) -> Result<(u16, u16, u16), Error> {
+    let a = r.u16(b)?;
+    let c = r.u16(b)?;
+    let h = r.u16(b)?;
+    Ok((a, c, h))
+}
+
+fn decode_logup_lch(b: &[u8], r: &mut Cursor, k: usize) -> Result<Vec<(u16, u16, u16)>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < k && err.is_none() {
+        match decode_one_logup_lch(b, r) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_instr_arith(b: &[u8], r: &mut Cursor, op: u8) -> Result<Instr, Error> {
+    match op {
+        OP_ADD => Ok(Instr::Add { d: r.u16(b)?, a: r.u16(b)?, b: r.u16(b)? }),
+        OP_SUB => Ok(Instr::Sub { d: r.u16(b)?, a: r.u16(b)?, b: r.u16(b)? }),
+        OP_MUL => Ok(Instr::Mul { d: r.u16(b)?, a: r.u16(b)?, b: r.u16(b)? }),
+        OP_SQR => Ok(Instr::Sqr { d: r.u16(b)?, a: r.u16(b)? }),
+        OP_SQSUB => Ok(Instr::SqSub { d: r.u16(b)?, a: r.u16(b)? }),
+        OP_MULC => Ok(Instr::MulC { d: r.u16(b)?, a: r.u16(b)?, k: r.u32(b)? }),
+        OP_ADDC => Ok(Instr::AddC { d: r.u16(b)?, a: r.u16(b)?, k: r.u32(b)? }),
+        OP_FMA => Ok(Instr::Fma { d: r.u16(b)?, a: r.u16(b)?, b: r.u16(b)?, c: r.u16(b)? }),
+        OP_PACK4 => {
+            let d = r.u16(b)?;
+            let v0 = r.u16(b)?;
+            let v1 = r.u16(b)?;
+            let v2 = r.u16(b)?;
+            let v3 = r.u16(b)?;
+            Ok(Instr::Pack4 { d, v: [v0, v1, v2, v3] })
+        }
+        OP_PMA => {
+            let d = r.u16(b)?;
+            let acc = r.u16(b)?;
+            let s = r.u16(b)?;
+            let v0 = r.u16(b)?;
+            let v1 = r.u16(b)?;
+            let v2 = r.u16(b)?;
+            let v3 = r.u16(b)?;
+            Ok(Instr::Pma { d, acc, s, v: [v0, v1, v2, v3] })
+        }
+        OP_SUM => {
+            let d = r.u16(b)?;
+            let m = r.u8(b)? as usize;
+            let v = decode_u16_vec(b, r, m)?;
+            Ok(Instr::Sum { d, r: v })
+        }
+        OP_LINC => {
+            let d = r.u16(b)?;
+            let m = r.u8(b)? as usize;
+            let v = decode_linc_terms(b, r, m)?;
+            Ok(Instr::Linc { d, t: v })
+        }
+        _ => Err(Error::Opcode),
+    }
+}
+
+fn decode_instr_load_misc(b: &[u8], r: &mut Cursor, op: u8) -> Result<Instr, Error> {
+    match op {
+        OP_LDCOL => Ok(Instr::LdCol { d: r.u16(b)?, col: r.u16(b)?, open: r.u8(b)? }),
+        OP_LDCOLS => Ok(Instr::LdCols { d: r.u16(b)?, col: r.u16(b)?, m: r.u16(b)?, open: r.u8(b)? }),
+        OP_LDPUB => Ok(Instr::LdPub { d: r.u16(b)?, p: r.u16(b)? }),
+        OP_LDCH => Ok(Instr::LdCh { d: r.u16(b)?, i: r.u16(b)? }),
+        OP_LDCHS => Ok(Instr::LdChs { d: r.u16(b)?, i: r.u16(b)?, m: r.u16(b)? }),
+        OP_LDK => Ok(Instr::LdK { d: r.u16(b)?, k: r.u32(b)? }),
+        OP_MULP => Ok(Instr::MulP { d: r.u16(b)?, a: r.u16(b)?, p: r.u16(b)? }),
+        OP_SEL => Ok(Instr::Sel { d: r.u16(b)?, p: r.u16(b)?, a: r.u16(b)?, b: r.u16(b)? }),
+        OP_EMIT => Ok(Instr::Emit { a: r.u16(b)? }),
+        OP_EMITSUM => Ok(Instr::EmitSum { a: r.u16(b)? }),
+        OP_SELPROD => Ok(Instr::SelProd { d: r.u16(b)?, first: r.u8(b)?, len: r.u8(b)? }),
+        OP_ROWSEL => Ok(Instr::RowSel { d: r.u16(b)?, row: r.u32(b)? }),
+        OP_SELSUM => Ok(Instr::SelSum { d: r.u16(b)?, set: r.u8(b)?, hi: r.u16(b)?, lo: r.u16(b)? }),
+        _ => Err(Error::Opcode),
+    }
+}
+
+fn decode_instr_complex(b: &[u8], r: &mut Cursor, op: u8) -> Result<Instr, Error> {
+    match op {
+        OP_DOTS => {
+            let d = r.u16(b)?;
+            let m = r.u8(b)? as usize;
+            let k = r.u8(b)?;
+            let flags = r.u8(b)?;
+            let t = decode_dot_terms(b, r, m)?;
+            Ok(Instr::Dots { d, k, flags, t })
+        }
+        OP_LANES => {
+            let d = r.u16(b)?;
+            let m = r.u8(b)? as usize;
+            let t = decode_lane_terms(b, r, m)?;
+            Ok(Instr::Lanes { d, t })
+        }
+        OP_POS2 => Ok(Instr::Pos2 {
+            d: r.u16(b)?,
+            z: r.u16(b)?,
+            s: r.u16(b)?,
+            x: r.u16(b)?,
+            u: r.u16(b)?,
+            blk: r.u16(b)?,
+            loc: r.u16(b)?,
+            rate: r.u8(b)?,
+        }),
+        OP_LOGUP => {
+            let d = r.u16(b)?;
+            let tbl = r.u8(b)?;
+            let k = r.u8(b)? as usize;
+            let z = r.u16(b)?;
+            let hi = r.u16(b)?;
+            let lo = r.u16(b)?;
+            let act = r.u16(b)?;
+            let lch = decode_logup_lch(b, r, k)?;
+            Ok(Instr::LogUp { d, tbl, z, hi, lo, act, lch })
+        }
+        _ => Err(Error::Opcode),
+    }
+}
+
+fn decode_instr(b: &[u8], r: &mut Cursor) -> Result<Instr, Error> {
+    let op = r.u8(b)?;
+    match op {
+        OP_ADD | OP_SUB | OP_MUL | OP_SQR | OP_SQSUB | OP_MULC | OP_ADDC | OP_FMA | OP_PACK4
+        | OP_PMA | OP_SUM | OP_LINC => decode_instr_arith(b, r, op),
+        OP_LDCOL | OP_LDCOLS | OP_LDPUB | OP_LDCH | OP_LDCHS | OP_LDK | OP_MULP | OP_SEL
+        | OP_EMIT | OP_EMITSUM | OP_SELPROD | OP_ROWSEL | OP_SELSUM => {
+            decode_instr_load_misc(b, r, op)
+        }
+        OP_DOTS | OP_LANES | OP_POS2 | OP_LOGUP => decode_instr_complex(b, r, op),
+        _ => Err(Error::Opcode),
+    }
+}
+
+struct ShapeDecoded {
+    log_rows: u8,
+    n_base: u16,
+    n_c2: u16,
+    n_c1: u16,
+    openings: Vec<Opening>,
+    tau: Vec<u8>,
+    declared: Option<DeclaredMask>,
+    active: Vec<(u32, u32)>,
+}
+
+fn decode_one_opening(b: &[u8], r: &mut Cursor) -> Result<Opening, Error> {
+    let kind = r.u8(b)?;
+    let param = r.u32(b)?;
+    Ok(Opening { kind, param })
+}
+
+fn decode_openings(b: &[u8], r: &mut Cursor, n_open: usize) -> Result<Vec<Opening>, Error> {
+    let mut out = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n_open && err.is_none() {
+        match decode_one_opening(b, r) {
+            Ok(v) => out.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_one_boundary(b: &[u8], r: &mut Cursor, words: &[u16]) -> Result<u16, Error> {
+    let idx = r.u8(b)? as usize;
+    if idx >= words.len() {
+        return Err(Error::Masking);
+    }
+    Ok(words[idx])
+}
+
+fn decode_boundary(
+    b: &[u8],
+    r: &mut Cursor,
+    words: &[u16],
+    n_boundary: usize,
+) -> Result<Vec<u16>, Error> {
+    let mut boundary = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n_boundary && err.is_none() {
+        match decode_one_boundary(b, r, words) {
+            Ok(v) => boundary.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(boundary),
+    }
+}
+
+fn decode_one_pair(b: &[u8], r: &mut Cursor) -> Result<(u16, u16, u8), Error> {
+    let start = r.u16(b)?;
+    let stride = r.u16(b)?;
+    let count = r.u8(b)?;
+    Ok((start, stride, count))
+}
+
+fn decode_pairs_rest(b: &[u8], r: &mut Cursor) -> Result<Vec<(u16, u16, u8)>, Error> {
+    let mut pairs = Vec::new();
+    let mut err: Option<Error> = None;
+    while r.at < r.end && err.is_none() {
+        match decode_one_pair(b, r) {
+            Ok(v) => pairs.push(v),
+            Err(e) => err = Some(e),
+        }
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(pairs),
+    }
+}
+
+fn decode_u16_rest(b: &[u8], r: &mut Cursor) -> Result<Vec<u16>, Error> {
+    let mut js = Vec::new();
+    let mut err: Option<Error> = None;
+    while r.at < r.end && err.is_none() {
+        match r.u16(b) {
+            Ok(v) => js.push(v),
+            Err(e) => err = Some(e),
+        }
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(js),
+    }
+}
+
+fn decode_declared(b: &[u8], r: &mut Cursor, log_rows: u8) -> Result<DeclaredMask, Error> {
+    if log_rows < 8 || log_rows > 16 {
+        return Err(Error::Masking);
+    }
+    let kind = r.u8(b)?;
+    let n_words = r.u8(b)? as usize;
+    let words = decode_u16_vec(b, r, n_words)?;
+    let n_boundary = 1usize << ((log_rows - 4) as u32);
+    let boundary = decode_boundary(b, r, &words, n_boundary)?;
+    let positions = match kind {
+        0 => Positions::Pairs(decode_pairs_rest(b, r)?),
+        1 => Positions::Table(decode_u16_rest(b, r)?),
+        _ => return Err(Error::Masking),
     };
-    let zc = r.u16()?;
-    let theta = r.u16()?;
-    let slot_nodes = [r.u16()?, r.u16()?, r.u16()?];
-    let fold_log_arity = [r.u8()?, r.u8()?];
-    let mut magic = [0u8; 8];
-    for m in magic.iter_mut() {
-        *m = r.u8()?;
+    Ok(DeclaredMask { positions, boundary })
+}
+
+fn decode_one_active_run(b: &[u8], r: &mut Cursor) -> Result<(u32, u32), Error> {
+    let lo = r.u32(b)?;
+    let hi = r.u32(b)?;
+    Ok((lo, hi))
+}
+
+fn decode_active_runs(b: &[u8], r: &mut Cursor) -> Result<Vec<(u32, u32)>, Error> {
+    let mut active = Vec::new();
+    let mut err: Option<Error> = None;
+    while r.at < r.end && err.is_none() {
+        match decode_one_active_run(b, r) {
+            Ok(v) => active.push(v),
+            Err(e) => err = Some(e),
+        }
     }
-    let variant = r.u8()?;
-    let lanes = r.u16()?;
-    let helpers = r.u16()?;
-    let links = r.u16()?;
-    let link_degree = r.u8()?;
-    let sl = r.u16()?;
-    let mut seed_domain = Vec::new();
-    for _ in 0..sl {
-        seed_domain.push(r.u8()?);
+    match err {
+        Some(e) => Err(e),
+        None => Ok(active),
     }
-    let ol = r.u16()?;
-    let mut opening_domain = Vec::new();
-    for _ in 0..ol {
-        opening_domain.push(r.u8()?);
-    }
+}
+
+fn decode_shape(
+    b: &[u8],
+    at: usize,
+    len: usize,
+    is_declared: bool,
+    flags: u32,
+) -> Result<ShapeDecoded, Error> {
+    let mut r = Cursor::new(at, len);
+    let log_rows = r.u8(b)?;
+    let n_base = r.u16(b)?;
+    let n_c2 = r.u16(b)?;
+    let n_c1 = r.u16(b)?;
+    let n_open = r.u8(b)? as usize;
+    let openings = decode_openings(b, &mut r, n_open)?;
+    let tau = decode_u8_vec(b, &mut r, (log_rows / 2) as usize)?;
+    let declared = if is_declared {
+        Some(decode_declared(b, &mut r, log_rows)?)
+    } else {
+        None
+    };
+    let active = if flags & FLAG_INTERVAL as u32 != 0 {
+        let mut v = Vec::new();
+        v.push((0u32, r.u32(b)?));
+        v
+    } else if flags & FLAG_ACTIVE_RUNS as u32 != 0 {
+        decode_active_runs(b, &mut r)?
+    } else {
+        Vec::new()
+    };
     r.done()?;
-    let protocol = Protocol {
+    Ok(ShapeDecoded { log_rows, n_base, n_c2, n_c1, openings, tau, declared, active })
+}
+
+fn decode_magic(b: &[u8], r: &mut Cursor) -> Result<[u8; 8], Error> {
+    let m0 = r.u8(b)?;
+    let m1 = r.u8(b)?;
+    let m2 = r.u8(b)?;
+    let m3 = r.u8(b)?;
+    let m4 = r.u8(b)?;
+    let m5 = r.u8(b)?;
+    let m6 = r.u8(b)?;
+    let m7 = r.u8(b)?;
+    Ok([m0, m1, m2, m3, m4, m5, m6, m7])
+}
+
+fn decode_protocol(b: &[u8], at: usize, len: usize) -> Result<Protocol, Error> {
+    let mut r = Cursor::new(at, len);
+    let log_blowup = r.u8(b)?;
+    let queries = r.u8(b)?;
+    let query_blocks = r.u8(b)?;
+    let query_draws = r.u16(b)?;
+    let ood_points = r.u8(b)?;
+    let ood_max_attempts = r.u8(b)?;
+    let sumcheck_degree = r.u8(b)?;
+    let pre_c2 = r.u8(b)?;
+    let post_c2 = r.u8(b)?;
+    let zk_flag = r.u8(b)?;
+    let mask = r.u16(b)?;
+    let zk = if zk_flag == 0 && mask == 0 {
+        None
+    } else if zk_flag == 1 {
+        Some(mask)
+    } else {
+        return Err(Error::Protocol);
+    };
+    let zc = r.u16(b)?;
+    let theta = r.u16(b)?;
+    let s0 = r.u16(b)?;
+    let s1 = r.u16(b)?;
+    let s2 = r.u16(b)?;
+    let slot_nodes = [s0, s1, s2];
+    let f0 = r.u8(b)?;
+    let f1 = r.u8(b)?;
+    let fold_log_arity = [f0, f1];
+    let magic = decode_magic(b, &mut r)?;
+    let variant = r.u8(b)?;
+    let lanes = r.u16(b)?;
+    let helpers = r.u16(b)?;
+    let links = r.u16(b)?;
+    let link_degree = r.u8(b)?;
+    let sl = r.u16(b)? as usize;
+    let seed_domain = decode_u8_vec(b, &mut r, sl)?;
+    let ol = r.u16(b)? as usize;
+    let opening_domain = decode_u8_vec(b, &mut r, ol)?;
+    r.done()?;
+    Ok(Protocol {
         log_blowup,
         queries,
         query_blocks,
@@ -929,153 +1315,420 @@ pub fn decode(b: &[u8]) -> Result<Desc, Error> {
         link_degree,
         seed_domain,
         opening_domain,
-    };
-    let mut r = sec(SEC_PUBLIC);
-    let n_pub = r.u16()?;
-    let mut pub_types = Vec::new();
-    for _ in 0..n_pub {
-        pub_types.push(r.u8()?);
-    }
+    })
+}
+
+fn decode_publics(b: &[u8], at: usize, len: usize) -> Result<Vec<u8>, Error> {
+    let mut r = Cursor::new(at, len);
+    let n_pub = r.u16(b)? as usize;
+    let pub_types = decode_u8_vec(b, &mut r, n_pub)?;
     r.done()?;
-    let mut r = sec(SEC_CONST);
-    let n_const = r.u16()?;
-    let mut consts = Vec::new();
-    for _ in 0..n_const {
-        consts.push(r.u32()?);
-    }
+    Ok(pub_types)
+}
+
+fn decode_consts(b: &[u8], at: usize, len: usize) -> Result<Vec<u32>, Error> {
+    let mut r = Cursor::new(at, len);
+    let n_const = r.u16(b)? as usize;
+    let consts = decode_u32_vec(b, &mut r, n_const)?;
     r.done()?;
-    let mut r = sec(SEC_POSEIDON);
-    let present = r.u8()?;
+    Ok(consts)
+}
+
+fn decode_poseidon_row24(b: &[u8], r: &mut Cursor) -> Result<[u32; 24], Error> {
+    let mut row = [0u32; 24];
+    let mut err: Option<Error> = None;
+    let mut j = 0usize;
+    while j < 24 && err.is_none() {
+        match r.u32(b) {
+            Ok(v) => row[j] = v,
+            Err(e) => err = Some(e),
+        }
+        j += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(row),
+    }
+}
+
+fn decode_poseidon_mat4x24(b: &[u8], r: &mut Cursor) -> Result<[[u32; 24]; 4], Error> {
+    let r0 = decode_poseidon_row24(b, r)?;
+    let r1 = decode_poseidon_row24(b, r)?;
+    let r2 = decode_poseidon_row24(b, r)?;
+    let r3 = decode_poseidon_row24(b, r)?;
+    Ok([r0, r1, r2, r3])
+}
+
+fn decode_poseidon_internal(b: &[u8], r: &mut Cursor) -> Result<[u32; 22], Error> {
+    let mut out = [0u32; 22];
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < 22 && err.is_none() {
+        match r.u32(b) {
+            Ok(v) => out[i] = v,
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_poseidon_shifts(b: &[u8], r: &mut Cursor) -> Result<[u8; 23], Error> {
+    let mut out = [0u8; 23];
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < 23 && err.is_none() {
+        match r.u8(b) {
+            Ok(v) => out[i] = v,
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn decode_poseidon(b: &[u8], at: usize, len: usize) -> Result<Option<Poseidon2Params>, Error> {
+    let mut r = Cursor::new(at, len);
+    let present = r.u8(b)?;
     let poseidon = if present == 1 {
-        let mut pp = Poseidon2Params {
-            rc_initial: [[0; 24]; 4],
-            rc_final: [[0; 24]; 4],
-            rc_internal: [0; 22],
-            shifts: [0; 23],
-        };
-        for row in pp.rc_initial.iter_mut() {
-            for c in row.iter_mut() {
-                *c = r.u32()?;
-            }
-        }
-        for row in pp.rc_final.iter_mut() {
-            for c in row.iter_mut() {
-                *c = r.u32()?;
-            }
-        }
-        for c in pp.rc_internal.iter_mut() {
-            *c = r.u32()?;
-        }
-        for s in pp.shifts.iter_mut() {
-            *s = r.u8()?;
-        }
-        Some(pp)
+        let rc_initial = decode_poseidon_mat4x24(b, &mut r)?;
+        let rc_final = decode_poseidon_mat4x24(b, &mut r)?;
+        let rc_internal = decode_poseidon_internal(b, &mut r)?;
+        let shifts = decode_poseidon_shifts(b, &mut r)?;
+        Some(Poseidon2Params { rc_initial, rc_final, rc_internal, shifts })
     } else if present == 0 {
         None
     } else {
         return Err(Error::Poseidon);
     };
     r.done()?;
-    let mut r = sec(SEC_ROWSETS);
-    let n_sets = r.u8()?;
+    Ok(poseidon)
+}
+
+fn decode_rowgroup(b: &[u8], r: &mut Cursor) -> Result<RowGroup, Error> {
+    let nlo = r.u8(b)? as usize;
+    let lo = decode_u8_vec(b, r, nlo)?;
+    let nhi = r.u16(b)? as usize;
+    let hi = decode_u16_vec(b, r, nhi)?;
+    Ok(RowGroup { lo, hi })
+}
+
+fn decode_rowset(b: &[u8], r: &mut Cursor) -> Result<RowSet, Error> {
+    let nl = r.u8(b)?;
+    let ng = r.u8(b)? as usize;
+    let mut groups = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < ng && err.is_none() {
+        match decode_rowgroup(b, r) {
+            Ok(v) => groups.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(RowSet { nl, groups }),
+    }
+}
+
+fn decode_rowsets(b: &[u8], at: usize, len: usize) -> Result<Vec<RowSet>, Error> {
+    let mut r = Cursor::new(at, len);
+    let n_sets = r.u8(b)? as usize;
     let mut rowsets = Vec::new();
-    for _ in 0..n_sets {
-        let nl = r.u8()?;
-        let ng = r.u8()?;
-        let mut groups = Vec::new();
-        for _ in 0..ng {
-            let nlo = r.u8()?;
-            let mut lo = Vec::new();
-            for _ in 0..nlo {
-                lo.push(r.u8()?);
-            }
-            let nhi = r.u16()?;
-            let mut hi = Vec::new();
-            for _ in 0..nhi {
-                hi.push(r.u16()?);
-            }
-            groups.push(RowGroup { lo, hi });
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n_sets && err.is_none() {
+        match decode_rowset(b, &mut r) {
+            Ok(v) => rowsets.push(v),
+            Err(e) => err = Some(e),
         }
-        rowsets.push(RowSet { nl, groups });
+        i += 1;
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     r.done()?;
-    let mut r = sec(SEC_LOGUP);
-    let n_tables = r.u8()?;
-    let mut tables = Vec::new();
-    for _ in 0..n_tables {
-        let n_p = r.u8()?;
-        let n_c = r.u8()?;
-        let nl = r.u8()?;
-        let n_lanes = r.u8()?;
-        let tag_base = r.u32()?;
-        let nw = r.u8()?;
-        let mut windows = Vec::new();
-        for _ in 0..nw {
-            let kind = r.u8()?;
-            let a = r.u8()?;
-            let c = r.u8()?;
-            windows.push(match kind {
-                WINDOW_DIRECT => Window::Direct { start: a, len: c },
-                WINDOW_CONCAT => Window::Concat { a, b: c },
-                _ => return Err(Error::LogUp),
-            });
+    Ok(rowsets)
+}
+
+fn decode_one_window(b: &[u8], r: &mut Cursor) -> Result<Window, Error> {
+    let kind = r.u8(b)?;
+    let a = r.u8(b)?;
+    let c = r.u8(b)?;
+    match kind {
+        WINDOW_DIRECT => Ok(Window::Direct { start: a, len: c }),
+        WINDOW_CONCAT => Ok(Window::Concat { a, b: c }),
+        _ => Err(Error::LogUp),
+    }
+}
+
+fn decode_windows(b: &[u8], r: &mut Cursor, nw: usize) -> Result<Vec<Window>, Error> {
+    let mut windows = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < nw && err.is_none() {
+        match decode_one_window(b, r) {
+            Ok(v) => windows.push(v),
+            Err(e) => err = Some(e),
         }
-        let ne = r.u16()?;
-        let mut entries = Vec::new();
-        if air.flags & FLAG_RUNS as u32 != 0 {
-            let n_runs = r.u16()?;
-            for _ in 0..n_runs {
-                let side = r.u8()?;
-                let lo = r.u8()?;
-                let window = r.u8()?;
-                let cond = r.u8()?;
-                let cond_pub = r.u16()?;
-                let count = r.u16()?;
-                for _ in 0..count {
-                    let block = r.u16()?;
-                    let tag_delta = r.u32()?;
-                    entries.push(Entry { side, block, lo, tag_delta, window, cond, cond_pub });
-                }
-            }
-            if entries.len() != ne as usize {
-                return Err(Error::LogUp);
-            }
-            // The declared order of the builder is (side, lo, block).
-            entries.sort_by_key(|e| (e.side, e.lo, e.block));
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(windows),
+    }
+}
+
+#[inline(always)]
+fn entry_key_le(a: Entry, b: Entry) -> bool {
+    if a.side != b.side {
+        a.side < b.side
+    } else if a.lo != b.lo {
+        a.lo < b.lo
+    } else {
+        a.block <= b.block
+    }
+}
+
+fn merge_entry_run(src: &[Entry], lo: usize, mid: usize, hi: usize, dst: &mut Vec<Entry>) {
+    let mut i = lo;
+    let mut j = mid;
+    while i < mid && j < hi {
+        if entry_key_le(src[i], src[j]) {
+            dst.push(src[i]);
+            i += 1;
         } else {
-            for _ in 0..ne {
-                entries.push(Entry {
-                    side: r.u8()?,
-                    block: r.u16()?,
-                    lo: r.u8()?,
-                    tag_delta: r.u32()?,
-                    window: r.u8()?,
-                    cond: r.u8()?,
-                    cond_pub: r.u16()?,
-                });
-            }
+            dst.push(src[j]);
+            j += 1;
         }
-        tables.push(Table { n_p, n_c, nl, n_lanes, tag_base, windows, entries });
+    }
+    while i < mid {
+        dst.push(src[i]);
+        i += 1;
+    }
+    while j < hi {
+        dst.push(src[j]);
+        j += 1;
+    }
+}
+
+fn merge_entries_pass(src: &[Entry], width: usize) -> Vec<Entry> {
+    let n = src.len();
+    let mut dst = Vec::with_capacity(n);
+    let mut lo = 0usize;
+    while lo < n {
+        let mid = if lo + width < n { lo + width } else { n };
+        let hi = if mid + width < n { mid + width } else { n };
+        merge_entry_run(src, lo, mid, hi, &mut dst);
+        lo += 2 * width;
+    }
+    dst
+}
+
+fn sort_entries_by_key(mut entries: Vec<Entry>) -> Vec<Entry> {
+    let n = entries.len();
+    let mut width = 1usize;
+    while width < n {
+        entries = merge_entries_pass(&entries, width);
+        width *= 2;
+    }
+    entries
+}
+
+fn decode_one_run_item(
+    b: &[u8],
+    r: &mut Cursor,
+    side: u8,
+    lo: u8,
+    window: u8,
+    cond: u8,
+    cond_pub: u16,
+) -> Result<Entry, Error> {
+    let block = r.u16(b)?;
+    let tag_delta = r.u32(b)?;
+    Ok(Entry { side, block, lo, tag_delta, window, cond, cond_pub })
+}
+
+fn decode_one_run(b: &[u8], r: &mut Cursor, entries: &mut Vec<Entry>) -> Result<(), Error> {
+    let side = r.u8(b)?;
+    let lo = r.u8(b)?;
+    let window = r.u8(b)?;
+    let cond = r.u8(b)?;
+    let cond_pub = r.u16(b)?;
+    let count = r.u16(b)? as usize;
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < count && err.is_none() {
+        match decode_one_run_item(b, r, side, lo, window, cond, cond_pub) {
+            Ok(v) => entries.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn decode_table_runs(b: &[u8], r: &mut Cursor, ne: usize) -> Result<Vec<Entry>, Error> {
+    let n_runs = r.u16(b)? as usize;
+    let mut entries = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n_runs && err.is_none() {
+        if let Err(e) = decode_one_run(b, r, &mut entries) {
+            err = Some(e);
+        }
+        i += 1;
+    }
+    if let Some(e) = err {
+        return Err(e);
+    }
+    if entries.len() != ne {
+        return Err(Error::LogUp);
+    }
+    // The declared order of the builder is (side, lo, block).
+    Ok(sort_entries_by_key(entries))
+}
+
+fn decode_one_entry_flat(b: &[u8], r: &mut Cursor) -> Result<Entry, Error> {
+    let side = r.u8(b)?;
+    let block = r.u16(b)?;
+    let lo = r.u8(b)?;
+    let tag_delta = r.u32(b)?;
+    let window = r.u8(b)?;
+    let cond = r.u8(b)?;
+    let cond_pub = r.u16(b)?;
+    Ok(Entry { side, block, lo, tag_delta, window, cond, cond_pub })
+}
+
+fn decode_table_entries_flat(b: &[u8], r: &mut Cursor, ne: usize) -> Result<Vec<Entry>, Error> {
+    let mut entries = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < ne && err.is_none() {
+        match decode_one_entry_flat(b, r) {
+            Ok(v) => entries.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(entries),
+    }
+}
+
+fn decode_one_table(b: &[u8], r: &mut Cursor, has_runs: bool) -> Result<Table, Error> {
+    let n_p = r.u8(b)?;
+    let n_c = r.u8(b)?;
+    let nl = r.u8(b)?;
+    let n_lanes = r.u8(b)?;
+    let tag_base = r.u32(b)?;
+    let nw = r.u8(b)? as usize;
+    let windows = decode_windows(b, r, nw)?;
+    let ne = r.u16(b)? as usize;
+    let entries = if has_runs {
+        decode_table_runs(b, r, ne)?
+    } else {
+        decode_table_entries_flat(b, r, ne)?
+    };
+    Ok(Table { n_p, n_c, nl, n_lanes, tag_base, windows, entries })
+}
+
+fn decode_tables(b: &[u8], at: usize, len: usize, has_runs: bool) -> Result<Vec<Table>, Error> {
+    let mut r = Cursor::new(at, len);
+    let n_tables = r.u8(b)? as usize;
+    let mut tables = Vec::new();
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n_tables && err.is_none() {
+        match decode_one_table(b, &mut r, has_runs) {
+            Ok(v) => tables.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     r.done()?;
-    let mut r = sec(SEC_PROGRAM);
-    let n_regs = r.u16()?;
-    let n_instr = r.u16()?;
+    Ok(tables)
+}
+
+fn decode_program(b: &[u8], at: usize, len: usize) -> Result<(u16, Vec<Instr>), Error> {
+    let mut r = Cursor::new(at, len);
+    let n_regs = r.u16(b)?;
+    let n_instr = r.u16(b)? as usize;
     let mut program = Vec::new();
-    for _ in 0..n_instr {
-        program.push(decode_instr(&mut r)?);
+    let mut err: Option<Error> = None;
+    let mut i = 0usize;
+    while i < n_instr && err.is_none() {
+        match decode_instr(b, &mut r) {
+            Ok(v) => program.push(v),
+            Err(e) => err = Some(e),
+        }
+        i += 1;
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     r.done()?;
+    Ok((n_regs, program))
+}
+
+/// Parse the grammar of section 3 without the semantic checks of `validate`.
+pub fn decode(b: &[u8]) -> Result<Desc, Error> {
+    let air = crate::air::view(b)?;
+    let has_runs = air.flags & FLAG_RUNS as u32 != 0;
+    let is_declared = air.declared();
+    let version = air.version as u16;
+    let masked = air.masked;
+    let flags = air.flags;
+    let sh_at = air.sec_start[SEC_SHAPE];
+    let sh_len = air.sec_len[SEC_SHAPE];
+    let pr_at = air.sec_start[SEC_PROTOCOL];
+    let pr_len = air.sec_len[SEC_PROTOCOL];
+    let pu_at = air.sec_start[SEC_PUBLIC];
+    let pu_len = air.sec_len[SEC_PUBLIC];
+    let co_at = air.sec_start[SEC_CONST];
+    let co_len = air.sec_len[SEC_CONST];
+    let po_at = air.sec_start[SEC_POSEIDON];
+    let po_len = air.sec_len[SEC_POSEIDON];
+    let rs_at = air.sec_start[SEC_ROWSETS];
+    let rs_len = air.sec_len[SEC_ROWSETS];
+    let lu_at = air.sec_start[SEC_LOGUP];
+    let lu_len = air.sec_len[SEC_LOGUP];
+    let pg_at = air.sec_start[SEC_PROGRAM];
+    let pg_len = air.sec_len[SEC_PROGRAM];
+    let shape = decode_shape(b, sh_at, sh_len, is_declared, flags)?;
+    let protocol = decode_protocol(b, pr_at, pr_len)?;
+    let pub_types = decode_publics(b, pu_at, pu_len)?;
+    let consts = decode_consts(b, co_at, co_len)?;
+    let poseidon = decode_poseidon(b, po_at, po_len)?;
+    let rowsets = decode_rowsets(b, rs_at, rs_len)?;
+    let tables = decode_tables(b, lu_at, lu_len, has_runs)?;
+    let (n_regs, program) = decode_program(b, pg_at, pg_len)?;
     Ok(Desc {
-        version: air.version as u16,
-        masked: air.masked,
-        runs: air.flags & FLAG_RUNS as u32 != 0,
-        log_rows,
-        n_base,
-        n_c2,
-        n_c1,
-        openings,
-        tau,
+        version,
+        declared: shape.declared,
+        masked,
+        active: shape.active,
+        runs: has_runs,
+        log_rows: shape.log_rows,
+        n_base: shape.n_base,
+        n_c2: shape.n_c2,
+        n_c1: shape.n_c1,
+        openings: shape.openings,
+        tau: shape.tau,
         protocol,
         pub_types,
         consts,

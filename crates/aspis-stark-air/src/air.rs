@@ -77,6 +77,13 @@ pub enum Error {
     NoPoseidon,
     /// Prefix masking shape, padding, or reserved columns.
     Masking,
+    /// Registration rule S9: the two `LOGUP` helper operands `h_1` and `h_2`
+    /// were not loaded at an identity opening from two distinct helper columns.
+    ScopeHelperAlias,
+    /// Registration rule S12: the seed or opening domain overlaps a framed
+    /// transcript absorption, a short stream request, a Merkle node, or the
+    /// other initialisation.
+    ScopeDomains,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -133,13 +140,22 @@ pub struct Air<'a> {
 
 impl Air<'_> {
     /// Select opening weights from the frozen description.
-    pub fn weights(&self) -> aspis_stark::masking::AirWeights {
+    pub fn weights(&self) -> aspis_stark::masking::AirWeights<'_> {
         use aspis_stark::masking::AirWeights;
-        if self.masked { AirWeights::Prefix } else { AirWeights::Disabled }
+        if self.declared() {
+            AirWeights::Declared(self.declaration())
+        } else if self.masked {
+            AirWeights::Prefix
+        } else {
+            AirWeights::Disabled
+        }
     }
 
     pub fn active_rows(&self) -> usize {
-        1usize << (self.log_rows - self.masked as u32)
+        let at = self.sec_start[SEC_SHAPE] + self.fixed_shape();
+        let kind = self.layout();
+        let count = self.interval_count();
+        crate::sparse::active_rows_raw(self.bytes, at, kind, count, self.log_rows, self.masked)
     }
 }
 
@@ -169,7 +185,11 @@ pub struct TableView {
 
 /// The table at byte `at` of the description `b` (whose header carries the version).
 pub fn table_view(b: &[u8], at: usize) -> Result<TableView, Error> {
-    if b.len() < 10 || at + 9 > b.len() {
+    if b.len() < 12 {
+        return Err(Error::Truncated);
+    }
+    let windows_at = at.checked_add(9).ok_or(Error::Truncated)?;
+    if windows_at > b.len() {
         return Err(Error::Truncated);
     }
     let runs = rd_u16(b, 8) == VERSION_2 && rd_u16(b, 10) & FLAG_RUNS != 0;
@@ -179,27 +199,34 @@ pub fn table_view(b: &[u8], at: usize) -> Result<TableView, Error> {
     let n_lanes = rd_u8(b, at + 3) as u32;
     let tag_base = rd_u32(b, at + 4);
     let n_windows = rd_u8(b, at + 8) as u32;
-    let windows_at = at + 9;
-    let after_w = windows_at + 3 * n_windows as usize;
+    let after_w = windows_at
+        .checked_add(3usize.checked_mul(n_windows as usize).ok_or(Error::Truncated)?)
+        .ok_or(Error::Truncated)?;
     if runs {
-        if after_w + 4 > b.len() {
+        let entries_at = after_w.checked_add(4).ok_or(Error::Truncated)?;
+        if entries_at > b.len() {
             return Err(Error::Truncated);
         }
         let n_entries = rd_u16(b, after_w) as u32;
         let n_runs = rd_u16(b, after_w + 2) as u32;
-        let entries_at = after_w + 4;
-        let end = entries_at + RUN_BYTES * n_runs as usize + RUN_ENTRY_BYTES * n_entries as usize;
+        let run_bytes = RUN_BYTES.checked_mul(n_runs as usize).ok_or(Error::Truncated)?;
+        let entry_bytes = RUN_ENTRY_BYTES.checked_mul(n_entries as usize).ok_or(Error::Truncated)?;
+        let end = entries_at
+            .checked_add(run_bytes)
+            .and_then(|v| v.checked_add(entry_bytes))
+            .ok_or(Error::Truncated)?;
         if end > b.len() {
             return Err(Error::Truncated);
         }
         return Ok(TableView { n_p, n_c, nl, n_lanes, tag_base, n_windows, windows_at, n_entries, entries_at, end, runs, n_runs });
     }
-    if after_w + 2 > b.len() {
+    let entries_at = after_w.checked_add(2).ok_or(Error::Truncated)?;
+    if entries_at > b.len() {
         return Err(Error::Truncated);
     }
     let n_entries = rd_u16(b, after_w) as u32;
-    let entries_at = after_w + 2;
-    let end = entries_at + ENTRY_BYTES * n_entries as usize;
+    let entry_bytes = ENTRY_BYTES.checked_mul(n_entries as usize).ok_or(Error::Truncated)?;
+    let end = entries_at.checked_add(entry_bytes).ok_or(Error::Truncated)?;
     if end > b.len() {
         return Err(Error::Truncated);
     }
@@ -302,44 +329,79 @@ pub fn compile_runs(entries: &[EntryRec]) -> alloc::vec::Vec<u8> {
 
 /// Byte length of the row set starting at `at`, or an error if it is truncated.
 pub fn rowset_len(b: &[u8], at: usize) -> Result<usize, Error> {
-    if at + 2 > b.len() {
+    let mut p = match at.checked_add(2) {
+        Some(v) => v,
+        None => return Err(Error::Truncated),
+    };
+    if p > b.len() {
         return Err(Error::Truncated);
     }
     let n_groups = rd_u8(b, at + 1) as usize;
-    let mut p = at + 2;
     let mut g = 0usize;
-    while g < n_groups {
-        if p + 1 > b.len() {
-            return Err(Error::Truncated);
+    let mut ok = true;
+    while g < n_groups && ok {
+        if p >= b.len() {
+            ok = false;
+        } else {
+            let n_lo = rd_u8(b, p) as usize;
+            match p.checked_add(1 + n_lo) {
+                None => ok = false,
+                Some(p1) => match p1.checked_add(2) {
+                    None => ok = false,
+                    Some(after_nhi) => {
+                        if after_nhi > b.len() {
+                            ok = false;
+                        } else {
+                            let n_hi = rd_u16(b, p1) as usize;
+                            match after_nhi.checked_add(2 * n_hi) {
+                                None => ok = false,
+                                Some(p2) => {
+                                    if p2 > b.len() {
+                                        ok = false;
+                                    } else {
+                                        p = p2;
+                                        g += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            }
         }
-        let n_lo = rd_u8(b, p) as usize;
-        p += 1 + n_lo;
-        if p + 2 > b.len() {
-            return Err(Error::Truncated);
-        }
-        let n_hi = rd_u16(b, p) as usize;
-        p += 2 + 2 * n_hi;
-        if p > b.len() {
-            return Err(Error::Truncated);
-        }
-        g += 1;
+    }
+    if !ok {
+        return Err(Error::Truncated);
     }
     Ok(p - at)
 }
 
-/// Structural view of a description. Checks only what is needed to locate
-/// the sections; `validate` performs the full check at registration.
-pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
-    let b = bytes;
+/// Parsed prefix header and section directory of a description.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeaderView {
+    pub version: u16,
+    pub flags: u16,
+    pub total: usize,
+    pub sec_start: [usize; N_SECTIONS],
+    pub sec_len: [usize; N_SECTIONS],
+}
+
+/// Parse and check the description prefix (magic, version, flags, total length, section directory).
+pub fn view_header(b: &[u8]) -> Result<HeaderView, Error> {
     if b.len() < PREFIX_BYTES {
         return Err(Error::Truncated);
     }
     let mut m = 0usize;
-    while m < 8 {
+    let mut magic_ok = true;
+    while m < 8 && magic_ok {
         if b[m] != MAGIC[m] {
-            return Err(Error::Magic);
+            magic_ok = false;
+        } else {
+            m += 1;
         }
-        m += 1;
+    }
+    if !magic_ok {
+        return Err(Error::Magic);
     }
     let version = rd_u16(b, 8);
     if version != VERSION_1 && version != VERSION_2 {
@@ -347,7 +409,7 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
     }
     // Version 1 has no flags; version 2 has at least one known flag.
     let flags = rd_u16(b, 10);
-    if (version == VERSION_1 && flags != 0) || (version == VERSION_2 && (flags == 0 || flags & !FLAGS_ALL != 0)) {
+    if (version == VERSION_1 && flags != 0) || (version == VERSION_2 && !valid_v2_flags(flags)) {
         return Err(Error::Reserved);
     }
     let total = rd_u32(b, 12) as usize;
@@ -358,19 +420,105 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
     let mut sec_len = [0usize; N_SECTIONS];
     let mut at = PREFIX_BYTES;
     let mut s = 0usize;
-    while s < N_SECTIONS {
+    let mut sec_ok = true;
+    while s < N_SECTIONS && sec_ok {
         let len = rd_u32(b, HEADER_BYTES + 4 * s) as usize;
         sec_start[s] = at;
         sec_len[s] = len;
         if len > b.len() || at + len > b.len() {
-            return Err(Error::Length);
+            sec_ok = false;
+        } else {
+            at += len;
+            s += 1;
         }
-        at += len;
-        s += 1;
     }
-    if at != b.len() {
+    if !sec_ok || at != b.len() {
         return Err(Error::Length);
     }
+    Ok(HeaderView {
+        version,
+        flags,
+        total,
+        sec_start,
+        sec_len,
+    })
+}
+
+fn count_small_publics(b: &[u8], pub_types: usize, n_pub: u32) -> u32 {
+    let mut n_small = 0u32;
+    while n_small < n_pub && b[pub_types + n_small as usize] != PUB_EXT {
+        n_small += 1;
+    }
+    n_small
+}
+
+fn scan_rowsets(b: &[u8], rs: usize, rs_end: usize, n_sets: u32) -> Result<[usize; 16], Error> {
+    let mut set_at = [0usize; 16];
+    let mut p = rs + 1;
+    let mut i = 0usize;
+    let mut ok = true;
+    let mut err = Error::Truncated;
+    let slice = &b[..rs_end];
+    while i < n_sets as usize && ok {
+        set_at[i] = p;
+        match rowset_len(slice, p) {
+            Ok(len) => {
+                p += len;
+                i += 1;
+            }
+            Err(e) => {
+                err = e;
+                ok = false;
+            }
+        }
+    }
+    if !ok {
+        return Err(err);
+    }
+    if p != rs_end {
+        return Err(Error::Length);
+    }
+    Ok(set_at)
+}
+
+fn scan_tables(b: &[u8], lu: usize, lu_end: usize, n_tables: u32) -> Result<[usize; 4], Error> {
+    let mut table_at = [0usize; 4];
+    let mut p = lu + 1;
+    let mut i = 0usize;
+    let mut ok = true;
+    let mut err = Error::Truncated;
+    let slice = &b[..lu_end];
+    while i < n_tables as usize && ok {
+        table_at[i] = p;
+        match table_view(slice, p) {
+            Ok(tv) => {
+                p = tv.end;
+                i += 1;
+            }
+            Err(e) => {
+                err = e;
+                ok = false;
+            }
+        }
+    }
+    if !ok {
+        return Err(err);
+    }
+    if p != lu_end {
+        return Err(Error::Length);
+    }
+    Ok(table_at)
+}
+
+/// Structural view of a description. Checks only what is needed to locate
+/// the sections; `validate` performs the full check at registration.
+pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
+    let b = bytes;
+    let hv = view_header(b)?;
+    let version = hv.version;
+    let flags = hv.flags;
+    let sec_start = hv.sec_start;
+    let sec_len = hv.sec_len;
 
     // Shape.
     let sh = sec_start[SEC_SHAPE];
@@ -419,10 +567,7 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
         return Err(Error::Length);
     }
     let pub_types = pu + 2;
-    let mut n_small = 0u32;
-    while n_small < n_pub && b[pub_types + n_small as usize] != PUB_EXT {
-        n_small += 1;
-    }
+    let n_small = count_small_publics(b, pub_types, n_pub);
 
     // Constants.
     let co = sec_start[SEC_CONST];
@@ -455,17 +600,7 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
     if n_sets > MAX_ROWSETS {
         return Err(Error::RowSet);
     }
-    let mut set_at = [0usize; 16];
-    let mut p = rs + 1;
-    let mut i = 0usize;
-    while i < n_sets as usize {
-        set_at[i] = p;
-        p += rowset_len(&b[..rs_end], p)?;
-        i += 1;
-    }
-    if p != rs_end {
-        return Err(Error::Length);
-    }
+    let set_at = scan_rowsets(b, rs, rs_end, n_sets)?;
 
     // LogUp tables.
     let lu = sec_start[SEC_LOGUP];
@@ -477,17 +612,7 @@ pub fn view(bytes: &[u8]) -> Result<Air<'_>, Error> {
     if n_tables > MAX_TABLES {
         return Err(Error::LogUp);
     }
-    let mut table_at = [0usize; 4];
-    let mut p = lu + 1;
-    let mut i = 0usize;
-    while i < n_tables as usize {
-        table_at[i] = p;
-        p = table_view(&b[..lu_end], p)?.end;
-        i += 1;
-    }
-    if p != lu_end {
-        return Err(Error::Length);
-    }
+    let table_at = scan_tables(b, lu, lu_end, n_tables)?;
 
     // Program.
     let pg = sec_start[SEC_PROGRAM];

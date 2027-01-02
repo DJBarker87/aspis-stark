@@ -163,7 +163,8 @@ theorem sum_point (hv : validOk d = true) (hs : scopeOk d = true)
       helperTerm d (beforeTail d f).regs j.val * e.ch (d.shape.n + 5) ^ (j.val+1) := by
   by_cases ht : d.tables.length = 0
   · have hn : d.code.all noSum = true := by
-      simp only [s9, ht, ite_true] at h9; exact h9
+      have tail := (Bool.and_eq_true _ _ |>.mp h9).1
+      simp only [tailOk, ht, ite_true] at tail; exact tail
     rw [run, unchanged_ss _ _ _ hn, no_table_count hv ht]
     simp [State.init]
   · obtain ⟨a, ha⟩ := ready_site hv hs h8 h9 ht

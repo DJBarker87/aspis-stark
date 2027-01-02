@@ -36,7 +36,7 @@ pub mod witness;
 pub use check::{Failure, Report};
 pub use circuit::{
     active_rows, rows, Applies, Circuit, Constraint, ConstraintMut, CopyLink, CopyTupleLink,
-    DotBlock, DotBlockMut, DotBlockTerm, Poseidon2Columns, Rows, ScalarBlock,
+    DotBlock, DotBlockMut, DotBlockTerm, MaskLayout, Poseidon2Columns, Rows, ScalarBlock,
 };
 pub use compile::{Chosen, CompileError, Compiled, Params};
 pub use expr::{Cell, Column, Equation, Expr, PublicInput, Selector, P};

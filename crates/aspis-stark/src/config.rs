@@ -29,6 +29,10 @@ pub const MAX_LOG_DOMAIN: u32 = 28;
 /// Largest total column count (`base_cols + c2_ext_cols + c1_ext_cols`); the
 /// batching sampler encodes the column index in one byte.
 pub const MAX_COLS: usize = 255;
+/// Largest sumcheck round-polynomial degree (matches the 1-byte AIR wire field).
+pub const MAX_SUMCHECK_DEGREE: usize = 255;
+/// Largest Merkle multiproof slot capacity in 32-byte nodes (matches the 2-byte AIR wire field).
+pub const MAX_SLOT_NODES: usize = u16::MAX as usize;
 
 /// A row offset read by the constraints, as an opening point derived from the
 /// sumcheck point `alpha` (coordinate 0 is the most significant row bit).
@@ -120,7 +124,335 @@ pub struct Config<'a> {
     pub air_binding: AirBinding,
 }
 
+/// Borrow-free configuration metadata (`Copy`, no borrowed domain slices).
+/// Passing `&ConfigMeta` into loop helpers avoids shared-loan-containing-borrows
+/// diagnostics in Charon/Aeneas while carrying every scalar verifier parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfigMeta {
+    pub log_rows: u32,
+    pub base_cols: usize,
+    pub c2_ext_cols: usize,
+    pub c1_ext_cols: usize,
+    pub p0: RowOffset,
+    pub p1: RowOffset,
+    pub p2: RowOffset,
+    pub p3: RowOffset,
+    pub num_points: usize,
+    pub tau: [u8; MAX_DIGITS],
+    pub pre_c2_challenges: usize,
+    pub post_c2_challenges: usize,
+    pub zk: Option<ZkLayout>,
+    pub sumcheck_degree: usize,
+    pub log_blowup: u32,
+    pub queries: usize,
+    pub query_blocks: usize,
+    pub query_draws: usize,
+    pub ood_points: usize,
+    pub ood_max_attempts: u8,
+    pub slot_nodes: [usize; 3],
+    pub fold_log_arity: [u32; 2],
+    pub magic: [u8; 8],
+    pub variant: u8,
+    pub air_binding: AirBinding,
+}
+
+#[inline(always)]
+fn point_xor_ok(pt: RowOffset, limit: u32) -> bool {
+    match pt {
+        RowOffset::Xor(m) => m != 0 && m < limit,
+        RowOffset::Current | RowOffset::Next => true,
+    }
+}
+
+#[inline(always)]
+fn check_points_xor(p0: RowOffset, p1: RowOffset, p2: RowOffset, p3: RowOffset, num_points: usize, limit: u32) -> bool {
+    let ok0 = num_points == 0 || point_xor_ok(p0, limit);
+    let ok1 = num_points <= 1 || point_xor_ok(p1, limit);
+    let ok2 = num_points <= 2 || point_xor_ok(p2, limit);
+    let ok3 = num_points <= 3 || point_xor_ok(p3, limit);
+    ok0 && ok1 && ok2 && ok3
+}
+
+#[inline(always)]
+fn check_tau_perm(tau: &[u8; MAX_DIGITS], d: usize) -> bool {
+    let mut seen = 0u32;
+    let mut ok = true;
+    let mut k = 0usize;
+    while k < d {
+        let t = tau[k] as usize;
+        if t >= d {
+            ok = false;
+        } else {
+            let bit = 1u32 << (t as u32);
+            if (seen & bit) != 0 {
+                ok = false;
+            }
+            seen |= bit;
+        }
+        k += 1;
+    }
+    ok
+}
+
+#[inline(always)]
+fn encode_point(pt: RowOffset) -> (u32, u32) {
+    match pt {
+        RowOffset::Current => (1, 0),
+        RowOffset::Next => (2, 0),
+        RowOffset::Xor(m) => (3, m),
+    }
+}
+
+#[inline(always)]
+fn put_u8(out: &mut [u8; CONFIG_BYTES], at: usize, v: u8) -> usize {
+    out[at] = v;
+    at + 1
+}
+
+#[inline(always)]
+fn put_u32(out: &mut [u8; CONFIG_BYTES], at: usize, v: u32) -> usize {
+    let b = v.to_le_bytes();
+    out[at] = b[0];
+    out[at + 1] = b[1];
+    out[at + 2] = b[2];
+    out[at + 3] = b[3];
+    at + 4
+}
+
+#[inline(always)]
+fn put_bytes(out: &mut [u8; CONFIG_BYTES], at: usize, b: &[u8]) -> usize {
+    let mut i = 0usize;
+    while i < b.len() {
+        out[at + i] = b[i];
+        i += 1;
+    }
+    at + b.len()
+}
+
+fn put_one_point(out: &mut [u8; CONFIG_BYTES], at: usize, active: bool, pt: RowOffset) -> usize {
+    if active {
+        let (tag, m) = encode_point(pt);
+        let at1 = put_u32(out, at, tag);
+        put_u32(out, at1, m)
+    } else {
+        let at1 = put_u32(out, at, 0);
+        put_u32(out, at1, 0)
+    }
+}
+
+fn put_points(out: &mut [u8; CONFIG_BYTES], mut at: usize, meta: &ConfigMeta) -> usize {
+    at = put_one_point(out, at, 0 < meta.num_points, meta.p0);
+    at = put_one_point(out, at, 1 < meta.num_points, meta.p1);
+    at = put_one_point(out, at, 2 < meta.num_points, meta.p2);
+    put_one_point(out, at, 3 < meta.num_points, meta.p3)
+}
+
+fn put_tau(out: &mut [u8; CONFIG_BYTES], mut at: usize, tau: &[u8; MAX_DIGITS], digits: usize) -> usize {
+    let mut k = 0usize;
+    while k < MAX_DIGITS {
+        let v = if k < digits { tau[k] } else { 0xff };
+        at = put_u8(out, at, v);
+        k += 1;
+    }
+    at
+}
+
+impl ConfigMeta {
+    #[inline(always)]
+    pub fn point(&self, i: usize) -> RowOffset {
+        match i {
+            0 => self.p0,
+            1 => self.p1,
+            2 => self.p2,
+            _ => self.p3,
+        }
+    }
+    #[inline(always)]
+    pub fn cols(&self) -> usize {
+        self.base_cols + self.c2_ext_cols + self.c1_ext_cols
+    }
+    #[inline(always)]
+    pub fn digits(&self) -> usize {
+        (self.log_rows / 2) as usize
+    }
+    #[inline(always)]
+    pub fn final_rounds(&self) -> usize {
+        (self.log_rows - 4) as usize
+    }
+    #[inline(always)]
+    pub fn final_len(&self) -> usize {
+        1usize << (self.log_rows - 4)
+    }
+    #[inline(always)]
+    pub fn tree_levels(&self) -> usize {
+        (self.log_rows + self.log_blowup - 2) as usize
+    }
+    #[inline(always)]
+    pub fn claim_sets(&self) -> usize {
+        self.num_points + if self.zk.is_some() { 1 } else { 0 }
+    }
+    #[inline(always)]
+    pub fn num_challenges(&self) -> usize {
+        self.pre_c2_challenges + self.post_c2_challenges + if self.zk.is_some() { 1 } else { 0 }
+    }
+    #[inline(always)]
+    pub fn semantic_rows(&self) -> usize {
+        self.num_challenges() + self.log_rows as usize + 1
+    }
+    #[inline(always)]
+    pub fn kinds(&self) -> usize {
+        1 + self.claim_sets() + self.ood_points
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        let n = self.log_rows;
+        if n < 8 || n > MAX_LOG_ROWS || n % 2 != 0 {
+            return Err(Error::Config);
+        }
+        let log_dom_bad = match n.checked_add(self.log_blowup) {
+            Some(s) => s > MAX_LOG_DOMAIN,
+            None => true,
+        };
+        if self.log_blowup < 1 || log_dom_bad {
+            return Err(Error::Config);
+        }
+        if self.fold_log_arity[0] != 2 || self.fold_log_arity[1] != 2 {
+            return Err(Error::Config);
+        }
+        if self.base_cols == 0
+            || self.c2_ext_cols == 0
+            || self.base_cols > MAX_COLS
+            || self.c2_ext_cols > MAX_COLS
+            || self.c1_ext_cols > MAX_COLS
+            || self.cols() > MAX_COLS
+        {
+            return Err(Error::Config);
+        }
+        let first_not_cur = match self.p0 {
+            RowOffset::Current => false,
+            RowOffset::Next | RowOffset::Xor(_) => true,
+        };
+        if self.num_points == 0 || self.num_points > MAX_POINTS || first_not_cur {
+            return Err(Error::Config);
+        }
+        if !check_points_xor(self.p0, self.p1, self.p2, self.p3, self.num_points, 1u32 << n) {
+            return Err(Error::Config);
+        }
+        if !check_tau_perm(&self.tau, self.digits()) {
+            return Err(Error::Config);
+        }
+        if self.post_c2_challenges == 0
+            || self.pre_c2_challenges > MAX_SEMANTIC_ROWS
+            || self.post_c2_challenges > MAX_SEMANTIC_ROWS
+            || self.semantic_rows() > MAX_SEMANTIC_ROWS
+        {
+            return Err(Error::Config);
+        }
+        if let Some(zk) = self.zk {
+            if zk.mask_col >= self.cols() {
+                return Err(Error::Config);
+            }
+        }
+        if self.sumcheck_degree < 2 || self.sumcheck_degree > MAX_SUMCHECK_DEGREE {
+            return Err(Error::Config);
+        }
+        if self.slot_nodes[0] > MAX_SLOT_NODES
+            || self.slot_nodes[1] > MAX_SLOT_NODES
+            || self.slot_nodes[2] > MAX_SLOT_NODES
+        {
+            return Err(Error::Config);
+        }
+        if self.queries == 0 || self.queries > MAX_QUERIES {
+            return Err(Error::Config);
+        }
+        if self.query_blocks == 0
+            || self.query_draws > self.query_blocks.saturating_mul(8)
+            || self.query_draws < self.queries
+        {
+            return Err(Error::Config);
+        }
+        if self.ood_points == 0 || self.ood_points > MAX_OOD || self.ood_max_attempts == 0 {
+            return Err(Error::Config);
+        }
+        if 50 + self.final_rounds() > 95 {
+            return Err(Error::Config);
+        }
+        Ok(())
+    }
+
+    pub fn encode_into(&self, out: &mut [u8; CONFIG_BYTES]) -> usize {
+        let mut at = 0usize;
+        at = put_bytes(out, at, b"ASPIS-STARK-CFG1");
+        at = put_u32(out, at, self.log_rows);
+        at = put_u32(out, at, self.base_cols as u32);
+        at = put_u32(out, at, self.c2_ext_cols as u32);
+        at = put_u32(out, at, self.c1_ext_cols as u32);
+        at = put_u32(out, at, self.num_points as u32);
+        at = put_points(out, at, self);
+        at = put_tau(out, at, &self.tau, self.digits());
+        at = put_u32(out, at, self.pre_c2_challenges as u32);
+        at = put_u32(out, at, self.post_c2_challenges as u32);
+        match self.zk {
+            Some(z) => {
+                at = put_u8(out, at, 1);
+                at = put_u32(out, at, z.mask_col as u32);
+            }
+            None => {
+                at = put_u8(out, at, 0);
+                at = put_u32(out, at, 0);
+            }
+        }
+        at = put_u32(out, at, self.sumcheck_degree as u32);
+        at = put_u32(out, at, self.log_blowup);
+        at = put_u32(out, at, self.queries as u32);
+        at = put_u32(out, at, self.query_blocks as u32);
+        at = put_u32(out, at, self.query_draws as u32);
+        at = put_u32(out, at, self.ood_points as u32);
+        at = put_u8(out, at, self.ood_max_attempts);
+        at = put_u32(out, at, self.slot_nodes[0] as u32);
+        at = put_u32(out, at, self.slot_nodes[1] as u32);
+        at = put_u32(out, at, self.slot_nodes[2] as u32);
+        at = put_u32(out, at, self.fold_log_arity[0]);
+        at = put_u32(out, at, self.fold_log_arity[1]);
+        at = put_bytes(out, at, &self.magic);
+        at = put_u8(out, at, self.variant);
+        at
+    }
+}
+
 impl<'a> Config<'a> {
+    /// Extracts the borrow-free scalar metadata of this configuration.
+    #[inline(always)]
+    pub fn meta(&self) -> ConfigMeta {
+        ConfigMeta {
+            log_rows: self.log_rows,
+            base_cols: self.base_cols,
+            c2_ext_cols: self.c2_ext_cols,
+            c1_ext_cols: self.c1_ext_cols,
+            p0: self.points[0],
+            p1: self.points[1],
+            p2: self.points[2],
+            p3: self.points[3],
+            num_points: self.num_points,
+            tau: self.tau,
+            pre_c2_challenges: self.pre_c2_challenges,
+            post_c2_challenges: self.post_c2_challenges,
+            zk: self.zk,
+            sumcheck_degree: self.sumcheck_degree,
+            log_blowup: self.log_blowup,
+            queries: self.queries,
+            query_blocks: self.query_blocks,
+            query_draws: self.query_draws,
+            ood_points: self.ood_points,
+            ood_max_attempts: self.ood_max_attempts,
+            slot_nodes: self.slot_nodes,
+            fold_log_arity: self.fold_log_arity,
+            magic: self.magic,
+            variant: self.variant,
+            air_binding: self.air_binding,
+        }
+    }
+
     #[inline(always)]
     pub fn cols(&self) -> usize {
         self.base_cols + self.c2_ext_cols + self.c1_ext_cols
@@ -173,152 +505,19 @@ impl<'a> Config<'a> {
     /// `d1 + 1 = 2^n / 4`, `d2 + 1 = 2^n / 16`), `1 <= cols` and `1 <= q`. The lane count
     /// (`1 <= lanes`) belongs to the circuit and is checked by the evaluator's loader.
     pub fn validate(&self) -> Result<(), Error> {
-        let n = self.log_rows;
-        if n < 8 || n > MAX_LOG_ROWS || n % 2 != 0 {
-            return Err(Error::Config);
-        }
-        if self.log_blowup < 1 || n + self.log_blowup > MAX_LOG_DOMAIN {
-            return Err(Error::Config);
-        }
-        if self.fold_log_arity != [2, 2] {
-            return Err(Error::Config);
-        }
-        if self.base_cols == 0 || self.c2_ext_cols == 0 || self.cols() > MAX_COLS {
-            return Err(Error::Config);
-        }
-        if self.num_points == 0 || self.num_points > MAX_POINTS || self.points[0] != RowOffset::Current {
-            return Err(Error::Config);
-        }
-        let mut i = 0;
-        while i < self.num_points {
-            if let RowOffset::Xor(m) = self.points[i] {
-                if m == 0 || m >= (1u32 << n) {
-                    return Err(Error::Config);
-                }
-            }
-            i += 1;
-        }
-        // tau must be a permutation of 0..digits.
-        let d = self.digits();
-        let mut seen = 0u32;
-        let mut k = 0;
-        while k < d {
-            let t = self.tau[k] as usize;
-            if t >= d || seen & (1 << t) != 0 {
-                return Err(Error::Config);
-            }
-            seen |= 1 << t;
-            k += 1;
-        }
-        if self.post_c2_challenges == 0 || self.semantic_rows() > MAX_SEMANTIC_ROWS {
-            return Err(Error::Config);
-        }
-        if let Some(zk) = self.zk {
-            if zk.mask_col >= self.cols() {
-                return Err(Error::Config);
-            }
-        }
-        if self.sumcheck_degree < 2 {
-            return Err(Error::Config);
-        }
-        if self.queries == 0 || self.queries > MAX_QUERIES {
-            return Err(Error::Config);
-        }
-        if self.query_blocks == 0 || self.query_draws > 8 * self.query_blocks || self.query_draws < self.queries {
-            return Err(Error::Config);
-        }
-        if self.ood_points == 0 || self.ood_points > MAX_OOD || self.ood_max_attempts == 0 {
-            return Err(Error::Config);
-        }
-        // Final-sumcheck row tags 50.. must stay below 0xff - 0xa0.
-        if 50 + self.final_rounds() > 95 {
-            return Err(Error::Config);
-        }
-        Ok(())
+        self.meta().validate()
     }
 
     /// Canonical byte encoding of the configuration (used for the configuration
     /// hash of hand-written circuits; an AIR account hashes its own description).
     pub fn encode_into(&self, out: &mut [u8; CONFIG_BYTES]) -> usize {
-        let mut w = Writer { out, at: 0 };
-        w.bytes(b"ASPIS-STARK-CFG1");
-        w.u32(self.log_rows);
-        w.u32(self.base_cols as u32);
-        w.u32(self.c2_ext_cols as u32);
-        w.u32(self.c1_ext_cols as u32);
-        w.u32(self.num_points as u32);
-        let mut i = 0;
-        while i < MAX_POINTS {
-            let (tag, m) = if i < self.num_points {
-                match self.points[i] {
-                    RowOffset::Current => (1u32, 0u32),
-                    RowOffset::Next => (2, 0),
-                    RowOffset::Xor(m) => (3, m),
-                }
-            } else {
-                (0, 0)
-            };
-            w.u32(tag);
-            w.u32(m);
-            i += 1;
-        }
-        let mut k = 0;
-        while k < MAX_DIGITS {
-            w.u8(if k < self.digits() { self.tau[k] } else { 0xff });
-            k += 1;
-        }
-        w.u32(self.pre_c2_challenges as u32);
-        w.u32(self.post_c2_challenges as u32);
-        match self.zk {
-            Some(z) => {
-                w.u8(1);
-                w.u32(z.mask_col as u32);
-            }
-            None => {
-                w.u8(0);
-                w.u32(0);
-            }
-        }
-        w.u32(self.sumcheck_degree as u32);
-        w.u32(self.log_blowup);
-        w.u32(self.queries as u32);
-        w.u32(self.query_blocks as u32);
-        w.u32(self.query_draws as u32);
-        w.u32(self.ood_points as u32);
-        w.u8(self.ood_max_attempts);
-        w.u32(self.slot_nodes[0] as u32);
-        w.u32(self.slot_nodes[1] as u32);
-        w.u32(self.slot_nodes[2] as u32);
-        w.u32(self.fold_log_arity[0]);
-        w.u32(self.fold_log_arity[1]);
-        w.bytes(&self.magic);
-        w.u8(self.variant);
-        w.at
+        self.meta().encode_into(out)
     }
 }
 
 /// Size of the buffer [`Config::encode_into`] writes (domain strings are not included;
 /// they are bound through the seed itself).
 pub const CONFIG_BYTES: usize = 16 + 5 * 4 + MAX_POINTS * 8 + MAX_DIGITS + 2 * 4 + 5 + 4 * 6 + 1 + 3 * 4 + 2 * 4 + 8 + 1;
-
-struct Writer<'b> {
-    out: &'b mut [u8; CONFIG_BYTES],
-    at: usize,
-}
-
-impl<'b> Writer<'b> {
-    fn u8(&mut self, v: u8) {
-        self.out[self.at] = v;
-        self.at += 1;
-    }
-    fn u32(&mut self, v: u32) {
-        self.bytes(&v.to_le_bytes());
-    }
-    fn bytes(&mut self, b: &[u8]) {
-        self.out[self.at..self.at + b.len()].copy_from_slice(b);
-        self.at += b.len();
-    }
-}
 
 /// The circuit counts of the soundness model that a `Config` does not carry
 /// (`StarkGen.Config` fields `lanes`, `helpers`, `links`, `dLink`; for an AIR
@@ -331,30 +530,64 @@ pub struct CircuitCounts {
     pub link_degree: u32,
 }
 
-/// Registration-time check that `cfg` with the circuit counts `counts` meets the
-/// 128-bit soundness target: `Config.ok128 (Config.withM31 cfg)` of
-/// `StarkGen/Registration.lean`, computed exactly by [`crate::ok128`] (the numeric
-/// conditions of `Config.WF`, the side conditions of the query bound and
-/// `upper cfg <= 2^-128`). Registration calls this after [`Config::validate`].
-/// `aspis_stark_air::config_ok128` evaluates the same function on the model
-/// parameters read from an AIR description.
-pub fn config_ok128(cfg: &Config, counts: &CircuitCounts) -> bool {
+#[inline(always)]
+fn usize_to_u32(x: usize) -> Option<u32> {
+    if x > u32::MAX as usize {
+        None
+    } else {
+        Some(x as u32)
+    }
+}
+
+fn config_meta_ok128_checked(cfg: &ConfigMeta, counts: &CircuitCounts) -> Option<bool> {
+    let cols = cfg
+        .base_cols
+        .checked_add(cfg.c2_ext_cols)?
+        .checked_add(cfg.c1_ext_cols)?;
+    let openings = cfg
+        .num_points
+        .checked_add(if cfg.zk.is_some() { 1 } else { 0 })?;
     let p = crate::ok128::Params {
         n: cfg.log_rows,
         log_blowup: cfg.log_blowup,
-        queries: cfg.queries as u32,
-        sumcheck_degree: cfg.sumcheck_degree as u32,
-        cols: cfg.cols() as u32,
-        base: cfg.base_cols as u32,
+        queries: usize_to_u32(cfg.queries)?,
+        sumcheck_degree: usize_to_u32(cfg.sumcheck_degree)?,
+        cols: usize_to_u32(cols)?,
+        base: usize_to_u32(cfg.base_cols)?,
         lanes: counts.lanes,
         helpers: counts.helpers,
         links: counts.links,
         link_degree: counts.link_degree,
-        openings: cfg.claim_sets() as u32,
-        ood_points: cfg.ood_points as u32,
+        openings: usize_to_u32(openings)?,
+        ood_points: usize_to_u32(cfg.ood_points)?,
     };
-    match crate::ok128::derive(&p) {
-        Some(c) => crate::ok128::ok(&c),
+    let query_blocks = usize_to_u32(cfg.query_blocks)?;
+    let s0 = usize_to_u32(cfg.slot_nodes[0])?;
+    let s1 = usize_to_u32(cfg.slot_nodes[1])?;
+    let s2 = usize_to_u32(cfg.slot_nodes[2])?;
+    let c = crate::ok128::derive(&p)?;
+    Some(crate::ok128::fits128_ok(
+        &c,
+        cfg.ood_max_attempts as u32,
+        query_blocks,
+        [s0, s1, s2],
+    ))
+}
+
+/// Registration-time check on borrow-free [`ConfigMeta`] + [`CircuitCounts`].
+pub fn config_meta_ok128(cfg: &ConfigMeta, counts: &CircuitCounts) -> bool {
+    match config_meta_ok128_checked(cfg, counts) {
+        Some(v) => v,
         None => false,
     }
+}
+
+/// Registration-time check that `cfg` with the circuit counts `counts` meets the
+/// 128-bit per-submission soundness inequality (`fits128Int` of
+/// `StarkGen/FiatShamir/Discharge/FitsInteger.lean`), computed exactly by
+/// [`crate::ok128`] (`derive`, `Config.WF`, `side`, and `fits128`).
+/// `aspis_stark_air::config_ok128` evaluates the same predicate on the model
+/// parameters read from an AIR description.
+pub fn config_ok128(cfg: &Config, counts: &CircuitCounts) -> bool {
+    config_meta_ok128(&cfg.meta(), counts)
 }

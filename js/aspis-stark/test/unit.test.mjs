@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AIR_HEADER_BYTES,
+  AIR_MAGIC,
   CHUNK_BYTES,
   DEFAULT_SESSION_FEE_MARGIN_LAMPORTS,
   DEVNET_PROGRAMS,
@@ -9,12 +11,14 @@ import {
   InvalidCircuitError,
   NotRegisteredError,
   ProofRejectedError,
+  ProveGuardError,
   RECORD_BYTES,
   RESULT_BYTES,
   ReturnDataError,
   SOURCE_ACCOUNT,
   SOURCE_FIB,
   SOURCE_INLINE,
+  STATE_REGISTERED,
   TAG_CALLER_CHECK,
   TAG_REGISTER_AIR,
   TAG_UPLOAD_CLOSE,
@@ -339,12 +343,13 @@ test('Wire-format instructions match aspis-stark-client and aspis-stark-cpi', as
     airAccount,
     proofAccount,
     recordAccount,
+    authority: kp.address,
     publicSource: { kind: 'inline', bytes: new Uint8Array([1, 2, 3]) },
   });
   assert.equal(inlineCheck.data[0], TAG_CALLER_CHECK);
   assert.equal(inlineCheck.data[33], SOURCE_INLINE);
   assert.deepEqual([...inlineCheck.data.subarray(34)], [1, 2, 3]);
-  assert.equal(inlineCheck.accounts.length, 4);
+  assert.equal(inlineCheck.accounts.length, 5);
 
   const acctCheck = callerCheckInstruction({
     programs: DEVNET_PROGRAMS,
@@ -352,11 +357,12 @@ test('Wire-format instructions match aspis-stark-client and aspis-stark-cpi', as
     airAccount,
     proofAccount,
     recordAccount,
+    authority: kp.address,
     publicSource: { kind: 'account', address: proofAccount },
   });
   assert.equal(acctCheck.data[33], SOURCE_ACCOUNT);
   assert.equal(acctCheck.data.length, 34);
-  assert.equal(acctCheck.accounts.length, 5);
+  assert.equal(acctCheck.accounts.length, 6);
 
   const fibCheck = callerCheckInstruction({
     programs: DEVNET_PROGRAMS,
@@ -364,6 +370,7 @@ test('Wire-format instructions match aspis-stark-client and aspis-stark-cpi', as
     airAccount,
     proofAccount,
     recordAccount,
+    authority: kp.address,
     publicSource: { kind: 'fib', bytes: new Uint8Array(12) },
   });
   assert.equal(fibCheck.data[33], SOURCE_FIB);
@@ -374,7 +381,7 @@ test('Error classes export correctly', () => {
   const err = new UploadIntegrityError('tampered', [3], { firstDiffOffset: 3000 });
   assert.deepEqual(err.differingChunks, [3]);
   assert.equal(err.firstDiffOffset, 3000);
-  assert.equal(RECORD_BYTES, 73);
+  assert.equal(RECORD_BYTES, 105);
 });
 
 test('EphemeralSessionKey: secret redaction, zeroization, AES-GCM wallet-sig & ephemeral recovery, and funding math', async () => {
@@ -516,9 +523,15 @@ test('WASM templates (allowlist, claim, preimage, rangeCheck), crypto helpers, a
     assert.equal(al.report.masked, true);
     assert.equal(al.report.rows, 1024);
     assert.ok(al.report.verifyCeilingCu <= 1_390_000, `allowlist ceiling ${al.report.verifyCeilingCu}`);
-    const alWit = await client.templates.allowlist.witness(undefined, { secret: secrets[2], index: 2, leaves });
-    assert.equal(alWit.publicInputs.length, 40);
+    const alWit = await client.templates.allowlist.witness(undefined, {
+      secret: secrets[2],
+      index: 2,
+      leaves,
+      boundBytes: pubkeyBytes,
+    });
+    assert.equal(alWit.publicInputs.length, (10 + 9) * 4);
     assert.deepEqual(alWit.root, mp.root);
+    assert.equal(alWit.bound.length, 9);
     assert.equal((await client.checkTrace(al.description, alWit.trace, alWit.publicInputs)).ok, true);
 
     const cl = await client.templates.claim.compile();
@@ -540,8 +553,9 @@ test('WASM templates (allowlist, claim, preimage, rangeCheck), crypto helpers, a
     assert.equal(pr.report.rows, 1024);
     assert.ok(pr.report.verifyCeilingCu <= 1_390_000, `preimage ceiling ${pr.report.verifyCeilingCu}`);
     const msg = Array.from({ length: 10 }, (_, i) => 31337 + i * 19);
-    const prWit = await client.templates.preimage.witness(undefined, { preimage: msg });
-    assert.equal(prWit.publicInputs.length, 40);
+    const prWit = await client.templates.preimage.witness(undefined, { preimage: msg, boundBytes: pubkeyBytes });
+    assert.equal(prWit.publicInputs.length, (10 + 9) * 4);
+    assert.equal(prWit.bound.length, 9);
     assert.equal((await client.checkTrace(pr.description, prWit.trace, prWit.publicInputs)).ok, true);
 
     const rc = await client.templates.rangeCheck.compile();
@@ -553,8 +567,10 @@ test('WASM templates (allowlist, claim, preimage, rangeCheck), crypto helpers, a
       blinding,
       min: 100_000,
       max: 500_000,
+      boundBytes: pubkeyBytes,
     });
-    assert.equal(rcWit.publicInputs.length, 48);
+    assert.equal(rcWit.publicInputs.length, (12 + 9) * 4);
+    assert.equal(rcWit.bound.length, 9);
     assert.deepEqual(rcWit.commitment, cm);
     assert.equal((await client.checkTrace(rc.description, rcWit.trace, rcWit.publicInputs)).ok, true);
     // Out-of-range witness rejected cleanly.
@@ -576,13 +592,22 @@ test('WASM templates (allowlist, claim, preimage, rangeCheck), crypto helpers, a
     assert.equal(descBad.stage, 'description');
     assert.ok(descBad.cause && descBad.cause.length > 0);
 
-    // Prove fast unmasked preimage (256 rows) and check explainProof on valid + tampered proof.
+    // Prove fast unmasked preimage (256 rows) and check explainProof + redirect resistance.
     const prFast = await client.templates.preimage.compile({ masked: false });
-    const prFastWit = await client.templates.preimage.witness({ masked: false }, { preimage: msg });
+    const prFastWit = await client.templates.preimage.witness(
+      { masked: false },
+      { preimage: msg, boundBytes: pubkeyBytes },
+    );
     const proof = await client.prove(prFast.description, prFastWit.trace, prFastWit.publicInputs, {
       seed: new Uint8Array(32).fill(5),
     });
     assert.equal(await client.verifyLocally(prFast.description, prFastWit.publicInputs, proof), true);
+    const otherRecipient = new Uint8Array(32).fill(0x99);
+    const prFastOther = await client.templates.preimage.witness(
+      { masked: false },
+      { preimage: msg, boundBytes: otherRecipient },
+    );
+    assert.equal(await client.verifyLocally(prFast.description, prFastOther.publicInputs, proof), false);
     const proofOk = await client.explainProof(prFast.description, prFastWit.publicInputs, proof);
     assert.equal(proofOk.ok, true);
     assert.equal(proofOk.consistent, true);
@@ -630,4 +655,164 @@ test('KeypairFeeSponsor test double records calls and enforces policy hooks', as
 
   rejectNext = true;
   await assert.rejects(() => sponsor.sponsorTransaction(wire, ctx), /Sponsor refused/);
+});
+
+test('Masked Guard retry: explicit seed fails once, injected seedSource retries up to 8, unseeded succeeds', async () => {
+  const EXPECTED_AIR_ID = 'e6263c17aa5d89f4c4206c2c81a43391ff979265a8974fcb32f6728b26888df5';
+  const PASSING_SEED_IDX = 0;
+  const FAILING_SEED_INDICES = [8, 35, 52, 54, 87, 90, 98, 113];
+
+  const seedOf = (i) => {
+    const s = new Uint8Array(32);
+    new DataView(s.buffer).setUint32(0, i, true);
+    return s;
+  };
+
+  const aspis = createAspisStark({ rpc: DUMMY_RPC, cluster: 'devnet' });
+  try {
+    // Build masked-fib(8, 4, 16) and patch SEC_PROTOCOL query_blocks=2, query_draws=16
+    // to match the deterministic Rust fixture in crates/aspis-stark-prover/tests/fresh_retry.rs.
+    const desc = new Uint8Array(await aspis.demo.circuit('masked-fib', 8, 4, 16));
+    const shapeLen = new DataView(desc.buffer, desc.byteOffset + 16, 4).getUint32(0, true);
+    const protoAt = 48 + shapeLen;
+    desc[protoAt + 2] = 2; // query_blocks = 2
+    desc[protoAt + 3] = 16; // query_draws = 16 (u16 LE)
+    desc[protoAt + 4] = 0;
+
+    const airId = await aspis.airId(desc);
+    assert.equal(toHex(airId), EXPECTED_AIR_ID);
+    const info = await aspis.inspectCircuit(desc, 12);
+    assert.equal(info.masked, true);
+
+    // Witness: 128 active Fib(2, 3) rows + 128 zero padding rows.
+    const P = 0x7fffffff;
+    const colA = new Uint32Array(256);
+    const colB = new Uint32Array(256);
+    colA[0] = 2;
+    colB[0] = 3;
+    for (let i = 1; i < 128; i++) {
+      colA[i] = colB[i - 1];
+      colB[i] = (colA[i - 1] + colB[i - 1]) % P;
+    }
+    const trace = await aspis.encodeTrace({ logRows: 8, baseColumns: [colA, colB] });
+    const publicInputs = new Uint8Array(12);
+    const pubView = new DataView(publicInputs.buffer);
+    pubView.setUint32(0, 2, true);
+    pubView.setUint32(4, 3, true);
+    pubView.setUint32(8, colB[127], true);
+
+    assert.equal((await aspis.checkTrace(desc, trace, publicInputs)).ok, true);
+
+    // 1. Explicit failing seed keeps one attempt and surfaces the clear Guard error.
+    await assert.rejects(
+      () => aspis.proveWithStats(desc, trace, publicInputs, { seed: seedOf(FAILING_SEED_INDICES[0]), checkFirst: false }),
+      (err) =>
+        err instanceof ProveGuardError &&
+        err.code === 'Prove:Guard' &&
+        err.message === 'the self-check failed for this seed; call again with a fresh seed',
+    );
+
+    // 2. Injected seedSource: failing seed first, then passing seed -> succeeds with attempts = 2.
+    const pair = [seedOf(FAILING_SEED_INDICES[0]), seedOf(PASSING_SEED_IDX)];
+    let pairCalls = 0;
+    const stats = await aspis.proveWithStats(desc, trace, publicInputs, {
+      checkFirst: false,
+      seedSource: () => pair[pairCalls++],
+    });
+    assert.equal(pairCalls, 2);
+    assert.equal(stats.attempts, 2);
+    assert.equal(await aspis.verifyLocally(desc, publicInputs, stats.proof), true);
+
+    // `prove()` also accepts `seedSource` and returns the same proof bytes.
+    let proveCalls = 0;
+    const directProof = await aspis.prove(desc, trace, publicInputs, {
+      checkFirst: false,
+      seedSource: () => pair[proveCalls++],
+    });
+    assert.equal(proveCalls, 2);
+    assert.deepEqual(directProof, stats.proof);
+
+    // 3. Injected seedSource that always fails stops after 8 attempts with ProveGuardError.
+    const allFail = [...FAILING_SEED_INDICES.map(seedOf), seedOf(PASSING_SEED_IDX)];
+    let failCalls = 0;
+    await assert.rejects(
+      () =>
+        aspis.proveWithStats(desc, trace, publicInputs, {
+          checkFirst: false,
+          seedSource: () => allFail[failCalls++],
+        }),
+      (err) => err instanceof ProveGuardError && err.code === 'Prove:Guard',
+    );
+    assert.equal(failCalls, 8);
+
+    // 4. Omitting seed and seedSource uses fresh OS/WebCrypto seeds automatically.
+    const autoStats = await aspis.proveWithStats(desc, trace, publicInputs);
+    assert.ok(autoStats.attempts >= 1 && autoStats.attempts <= 8);
+    assert.equal(await aspis.verifyLocally(desc, publicInputs, autoStats.proof), true);
+
+    // 5. proveAndVerify forwards seedSource and exposes `attempts` in its result.
+    const signer = await generateTestSigner({ supportsBatchSign: true });
+    const { address: airAddress } = await deriveAirPda(DEVNET_PROGRAMS.verifier, airId);
+    const airHeader = new Uint8Array(AIR_HEADER_BYTES + desc.length);
+    airHeader.set(new TextEncoder().encode(AIR_MAGIC), 0);
+    airHeader[8] = STATE_REGISTERED;
+    const hdrView = new DataView(airHeader.buffer);
+    hdrView.setUint32(12, desc.length, true);
+    hdrView.setBigUint64(16, 700_000n, true);
+    airHeader.set(airId, 32);
+    airHeader.set(desc, AIR_HEADER_BYTES);
+    const pubHash = await sha256(publicInputs);
+    const retBytes = expectedReturnData(airId, pubHash);
+
+    const mockRpc = {
+      ...DUMMY_RPC,
+      async getAccountInfo(address) {
+        if (address === airAddress) {
+          return { data: airHeader, owner: DEVNET_PROGRAMS.verifier, lamports: 1_000_000n, executable: false };
+        }
+        return null;
+      },
+      async getBalance() {
+        return 0n;
+      },
+      async getTransaction() {
+        return {
+          slot: 1n,
+          err: null,
+          fee: 5000n,
+          computeUnitsConsumed: 500_000n,
+          logs: [],
+          returnData: { programId: DEVNET_PROGRAMS.verifier, data: retBytes },
+        };
+      },
+    };
+    const mockClient = createAspisStark({
+      rpc: mockRpc,
+      cluster: 'devnet',
+      useWebSocket: false,
+      signingMode: 'wallet-batch',
+    });
+    try {
+      let pavCalls = 0;
+      const pav = await mockClient.proveAndVerify({
+        circuit: desc,
+        inputs: trace,
+        publicInputs,
+        signer,
+        caller: 'direct',
+        verifyReadback: false,
+        closeAfterVerify: false,
+        simulate: false,
+        seedSource: () => pair[pavCalls++],
+      });
+      assert.equal(pav.verified, true);
+      assert.equal(pavCalls, 2);
+      assert.equal(pav.attempts, 2);
+      assert.deepEqual(pav.proof, stats.proof);
+    } finally {
+      mockClient.dispose();
+    }
+  } finally {
+    aspis.dispose();
+  }
 });

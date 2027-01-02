@@ -82,9 +82,9 @@ theorem cell_empty (hv : validOk d = true) (p : PairData d) (hn : d.tables.lengt
   intro u hu
   obtain ⟨hu,_,hr⟩ := mem_filter.mp hu
   have he := List.mem_toFinset.mp hu
-  have hl : number (theTable d) u < 2^(d.shape.n-1) :=
-    of_decide_eq_true (pre.2 _ hmem _ he)
-  rw [← hr,location,index_inverse (dim hv) (number_lt p he),Nat.testBit_lt_two_pow hl] at hbit
+  have hl : containsRow (intervals d) (number (theTable d) u) = true :=
+    pre.2 _ hmem _ he
+  rw [← hr,location,index_inverse (dim hv) (number_lt p he),hl] at hbit
   contradiction
 
 theorem one_copy [Fintype E] (hE : Nat.card E = (2^31-1)^5)
