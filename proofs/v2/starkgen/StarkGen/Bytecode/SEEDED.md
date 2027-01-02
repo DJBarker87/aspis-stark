@@ -2,8 +2,8 @@
 
 The source pin is `archive/aspis-stark-main` at
 `cb5639c359f148c29bd2e211c6133b1d6c009750`. Names below are relative
-to `crates/aspis-stark-prover/src` and, where marked verifier,
-`crates/aspis-stark/src`. The experiment uses a fresh uniform 32-byte
+to `crates/solmath-stark-prover/src` and, where marked verifier,
+`crates/solmath-stark/src`. The experiment uses a fresh uniform 32-byte
 seed for each proof and one shared classical random oracle in place
 of SHA-256. The observer can retain its history and make adaptive reads.
 For each attempt the caller publishes a proof or the fact of an abort.

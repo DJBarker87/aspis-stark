@@ -1,8 +1,8 @@
 # From accepted AIR bytes to the Lean hypotheses
 
 The reference here is `9f25184162605bb57dbcc1c13e82cc3fd24a7229`.
-Paths below are relative to `crates/aspis-stark-air/src`. The prefix
-`core/` denotes `crates/aspis-stark/src/`. Lean names belong to
+Paths below are relative to `crates/solmath-stark-air/src`. The prefix
+`core/` denotes `crates/solmath-stark/src/`. Lean names belong to
 `StarkGen.Bytecode`, primarily `Checks.lean`.
 
 For a byte slice b, require `register.rs::register(b) = Ok(info)` and
@@ -78,7 +78,7 @@ interpreter cost, which includes `sparse.rs::gate_cost`.
 `#eval write`. Place a copy of `vectors/payment.v1` alongside the working
 directory outputs for `#eval writeActive`. Each line is a zero-based decimal index, a lowercase Boolean
 and the entire lowercase hex description, separated by tabs. Start from
-`aspis-stark/tests/vectors/fib_n10_b13_q21/air.bin`. Vary the two row
+`solmath-stark/tests/vectors/fib_n10_b13_q21/air.bin`. Vary the two row
 selectors, arithmetic, LANES, framing, operand bounds, protected writes,
 protocol fields and dirty mask-column dependencies. A parse failure gives
 false. A change to the numeric parameter tuple stops generation.

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/aspis-stark","crates/aspis-stark-air","crates/aspis-stark-prover","crates/aspis-stark-explain","crates/aspis-stark-circuit","crates/aspis-stark-gadgets","crates/aspis-stark-p3","crates/aspis-stark-cpi","crates/aspis-stark-client","programs/aspis-stark-verifier","programs/aspis-stark-example-caller"]
-exclude = ["crates/aspis-stark-wasm"]
+members = ["crates/solmath-stark","crates/solmath-stark-air","crates/solmath-stark-prover","crates/solmath-stark-explain","crates/solmath-stark-circuit","crates/solmath-stark-gadgets","crates/solmath-stark-p3","crates/solmath-stark-cpi","crates/solmath-stark-client","programs/solmath-stark-verifier","programs/solmath-stark-example-caller"]
+exclude = ["crates/solmath-stark-wasm"]
 
 [profile.release]
 opt-level = 3

@@ -1,7 +1,7 @@
 import StarkGen.Bytecode.Inputs
 
 /-! The cut polynomial, in most significant coordinate order.
-The two halves give the loop invariant of aspis-stark/src/masking.rs::below. -/
+The two halves give the loop invariant of solmath-stark/src/masking.rs::below. -/
 open Finset
 noncomputable section
 namespace StarkGen.Bytecode

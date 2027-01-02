@@ -14,7 +14,7 @@ def parent (l r : Digest) : Bytes := [0x52, 2] ++ l.val ++ r.val
 def opening (domain : Bytes) (variant : UInt8) (state : Digest) : Bytes :=
   domain ++ [variant] ++ state.val
 
-/-- The opening domain length check in aspis-stark-air/src/validate.rs. -/
+/-- The opening domain length check in solmath-stark-air/src/validate.rs. -/
 def lengthOK (domain : Bytes) : Prop := 1 ≤ domain.length ∧ domain.length ≤ 255
 
 /-- The final byte of the left child occupies the variant position. -/

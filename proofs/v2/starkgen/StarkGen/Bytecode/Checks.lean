@@ -5,7 +5,7 @@ import StarkGen.Config
 # Registration of a description: `Registered` and `Scope`
 
 `Registered d` is the conjunction of the checks that `register`
-(`crates/aspis-stark-air/src/register.rs`) performs on a decoded description:
+(`crates/solmath-stark-air/src/register.rs`) performs on a decoded description:
 the validity rules of `AIR-FORMAT.md` section 5 that concern decoded fields
 (rules 2, 4 to 11, 13; `validate` in `src/validate.rs`), the static rules S1
 to S7 (`scope`) and rule 14 (`config_ok128`), here `(configOf d).withM31.ok128`.

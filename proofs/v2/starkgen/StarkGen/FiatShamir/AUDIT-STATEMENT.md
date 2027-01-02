@@ -1,4 +1,4 @@
-# Statement audit: aspis-stark non-interactive soundness (`ordinary_bound` and relatives)
+# Statement audit: solmath-stark non-interactive soundness (`ordinary_bound` and relatives)
 
 Audited tree: branch `aspis-stark-sound-audit` at `b916f5a04a6`, Lean project
 `proofs/v2/starkgen`. Rust reference: `d13ac37aa2b` (`archive/aspis-stark-fix`).
@@ -245,7 +245,7 @@ public-buffer cap, which makes it weaker and so covers more descriptions.
 - **S12 (transcript-domain separation, Checks.lean:799-807) is not checked by registration
   at d13ac37aa2b.** `git grep` at that revision finds no `scope_domains`, `ScopeDomains` or
   equivalent length/prefix test.
-- The check exists in `crates/aspis-stark-air/src/register.rs:32,253` at commit `732e756aee0`
+- The check exists in `crates/solmath-stark-air/src/register.rs:32,253` at commit `732e756aee0`
   (not an ancestor of `archive/aspis-stark-fix`).
 - `NON-INTERACTIVE.md` section 1 states that S12 is enforced by `scope_domains`. That is
   true of the branch, not of the modelled verifier revision.
@@ -270,7 +270,7 @@ The premises are satisfiable: `fibR`/`fibS` and `payR`/`payS` (Instances.lean:38
 
 No Lean lemma, example or evaluation shows that `Accepts` (or `modeReport = some _`) holds
 for any trace. The nearest evidence is outside Lean:
-- the Rust test vectors `crates/aspis-stark/tests/vectors/fib_n10_b13_q21`, which Rust
+- the Rust test vectors `crates/solmath-stark/tests/vectors/fib_n10_b13_q21`, which Rust
   accepts;
 - the reading in 2(a): the Lean conjuncts match Rust and contain no contradiction
   (`masked = false`, `zk = true` and an `Option` pipeline, all satisfiable for

@@ -8,7 +8,7 @@ open Finset
 open scoped Classical
 variable {d : Description} {F : Type} [Field F] {n : ℕ}
 
-/-- Complement of the slices cleared by aspis-stark-prover/src/prefix.rs::padding. -/
+/-- Complement of the slices cleared by solmath-stark-prover/src/prefix.rs::padding. -/
 def freeRow (d : Description) (j : ℕ) : Prop :=
   ∀ p ∈ intervals d, j < p.1 ∨ p.2 + (reserveNext d).toNat ≤ j
 

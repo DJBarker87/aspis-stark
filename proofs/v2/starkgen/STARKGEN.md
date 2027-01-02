@@ -321,7 +321,7 @@ V2 instantiation, [V2Transcript.lean](StarkGen/V2Transcript.lean). The V2 stage 
 
 ### Part 1: the parametric AIR interface
 
-[AIR-LEAN-INTERFACE.md](AIR-LEAN-INTERFACE.md) maps the AIR description format of `aspis-stark-air` and the verifier configuration onto the model and lists the static registration rules S1 to S7 under which the theorem applies, with the questions the format leaves open and the reading taken. `Config` now has a field `base` (base-field columns; V2: 27), and `Config.WF` a condition `shape : 4 ≤ n ∧ base + 2 ≤ cols` (V2: proved in `v2_wf` by `norm_num`).
+[AIR-LEAN-INTERFACE.md](AIR-LEAN-INTERFACE.md) maps the AIR description format of `solmath-stark-air` and the verifier configuration onto the model and lists the static registration rules S1 to S7 under which the theorem applies, with the questions the format leaves open and the reading taken. `Config` now has a field `base` (base-field columns; V2: 27), and `Config.WF` a condition `shape : 4 ≤ n ∧ base + 2 ≤ cols` (V2: proved in `v2_wf` by `norm_num`).
 
 [AirModel.lean](StarkGen/AirModel.lean) defines, for any configuration, the trace shape (`Row cfg = (Tail cfg × Fin 4) × Fin 4`, `Tail cfg = Fin (2^(n−4))`, `Col cfg = Fin cols`), `Geometry cfg I₂ B E K`, `Air cfg I₂ E K` (fields `terminal`, `weight`, `inactive`, `finalEval`, `queryWeight`, `rows : .. → Fin lanes → E`, `sums : .. → Fin helpers → E`, `maskTotal`, `link : (Fin base → Row → E) → Fin links → E[X]`), `Messages cfg I₂ B E K`, the received word and the affine batch, and a chain of `n` round polynomials for any `n`:
 

@@ -3,7 +3,7 @@ import StarkGen.Bytecode.Sound
 /-!
 # Two descriptions as checks of the semantics
 
-The Fibonacci description of `crates/aspis-stark-air/tests/fib.rs` and the
+The Fibonacci description of `crates/solmath-stark-air/tests/fib.rs` and the
 Poseidon2-chain description of `tests/poseidon_chain.rs`, transcribed with the
 register numbers that the builder (`Prog`, registers allocated from 2)
 assigns. These statements check that `run`, and therefore `airOf.rows`,

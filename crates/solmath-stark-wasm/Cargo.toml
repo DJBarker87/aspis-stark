@@ -1,0 +1,43 @@
+[package]
+name = "solmath-stark-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "WebAssembly bindings of the solmath-stark prover and verifier core"
+
+# A standalone workspace (like the bench crates), so that the wasm32 build has its own
+# lockfile and profile; on extraction it joins the solmath-stark workspace.
+[workspace]
+members = ["."]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# wasm threads through wasm-bindgen-rayon (nightly, atomics; needs cross-origin isolation).
+threads = ["solmath-stark-prover/threads", "solmath-stark-circuit/threads", "solmath-stark-gadgets/threads", "dep:wasm-bindgen-rayon"]
+
+[dependencies]
+solmath-stark = { path = "../solmath-stark" }
+solmath-stark-air = { path = "../solmath-stark-air", features = ["builder"] }
+solmath-stark-prover = { path = "../solmath-stark-prover" }
+solmath-stark-circuit = { path = "../solmath-stark-circuit" }
+solmath-stark-gadgets = { path = "../solmath-stark-gadgets" }
+solmath-stark-explain = { path = "../solmath-stark-explain" }
+sha2 = "=0.10.9"
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+getrandom = "=0.3.4"
+wasm-bindgen-rayon = { version = "1.3", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "=0.3.4", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+overflow-checks = true

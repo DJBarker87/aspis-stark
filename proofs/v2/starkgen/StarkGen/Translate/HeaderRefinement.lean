@@ -1,12 +1,12 @@
-import AspisStarkAirHeader.Funs
+import SolmathStarkAirHeader.Funs
 import StarkGen.Bytecode.Wire
 
 /-!
 # First-slice decoder refinement: header, flags, and section directory
 
-Connects the Aeneas-translated Rust header decoder `AspisStarkAirHeader.air.view_header`
-and flag validator `AspisStarkAirHeader.format.valid_v2_flags` (extracted from
-`crates/aspis-stark-air/src/{air,format}.rs`) to the Lean wire decoder
+Connects the Aeneas-translated Rust header decoder `SolmathStarkAirHeader.air.view_header`
+and flag validator `SolmathStarkAirHeader.format.valid_v2_flags` (extracted from
+`crates/solmath-stark-air/src/{air,format}.rs`) to the Lean wire decoder
 `StarkGen.Bytecode.Wire.directory`, `Wire.flagWord`, and `Checks.formatOk`
 used by `StarkGen.Bytecode.Registered`.
 -/
@@ -14,7 +14,7 @@ used by `StarkGen.Bytecode.Registered`.
 namespace StarkGen.Translate.Header
 
 open Aeneas Aeneas.Std Result ControlFlow
-open AspisStarkAirHeader
+open SolmathStarkAirHeader
 open StarkGen.Bytecode
 
 /-- Byte list view of a Rust `&[u8]` slice matching `Wire.Bytes`. -/

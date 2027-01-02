@@ -1,7 +1,7 @@
 import StarkGen.FiatShamir.Grammar
 
 /-!
-# The opening transcript of the Rust verifier (`crates/aspis-stark/src/transcript.rs`)
+# The opening transcript of the Rust verifier (`crates/solmath-stark/src/transcript.rs`)
 
 Byte-level mirrors of `Transcript::new`, `Transcript::absorb`, `Transcript::block`
 and `Transcript::scalar_g` at revision `d13ac37aa2b`, against a hash function

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproducible Charon 0.1.315 + Aeneas 0d21a9ec strict extraction (zero overlays)
 # for the committed header slice:
-#   - air_header -> AspisStarkAirHeader (crates/aspis-stark-air: air::view_header, format::valid_v2_flags)
+#   - air_header -> SolmathStarkAirHeader (crates/solmath-stark-air: air::view_header, format::valid_v2_flags)
 #
 # Full crate extractions (including ok128 and fits128) live in emit_all_crates.sh.
 # Requires: ASPIS_TOOLS_BIN (verified against proofs/v2/extract/tools.sha256).
@@ -42,16 +42,16 @@ for target in "$@"; do
 
   case "$target" in
     air_header)
-      NS=AspisStarkAirHeader
+      NS=SolmathStarkAirHeader
       export CARGO_TARGET_DIR="$WORK/target-air-header"
       cd "$REPO"
       scope "$OUT" charon "$ASPIS_TOOLS_BIN/charon" cargo --preset aeneas --mir built --sysroot default \
         --include core::option::Option --include core::result::Result \
-        --start-from "aspis_stark_air::air::view_header" \
-        --start-from "aspis_stark_air::format::valid_v2_flags" \
+        --start-from "solmath_stark_air::air::view_header" \
+        --start-from "solmath_stark_air::format::valid_v2_flags" \
         --dest-file "$OUT/out.llbc" \
         -- --manifest-path aspis-stark-workspace/Cargo.toml \
-        -p aspis-stark-air --locked --offline --release --lib --jobs 2
+        -p solmath-stark-air --locked --offline --release --lib --jobs 2
       ;;
     *)
       echo "unknown target: $target" >&2

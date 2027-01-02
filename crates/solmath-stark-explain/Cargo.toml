@@ -1,0 +1,19 @@
+[package]
+name = "solmath-stark-explain"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Diagnostics for solmath-stark: explains why a proof is rejected or a circuit description is refused"
+
+[dependencies]
+solmath-stark = { path = "../solmath-stark" }
+solmath-stark-air = { path = "../solmath-stark-air", features = ["builder"] }
+sha2 = "=0.10.9"
+solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31"] }
+
+[dev-dependencies]
+solmath-stark-prover = { path = "../solmath-stark-prover" }
+
+[[example]]
+name = "explain"

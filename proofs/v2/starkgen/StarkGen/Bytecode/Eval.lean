@@ -12,7 +12,7 @@ commutative ring `F`; `result d env` is the evaluation of section 2 of
 
     result = gate * (eq(zeta, alpha) * sum_i theta^i C_i + sum_j S_j).
 
-This is the model of `crates/aspis-stark-air/src/eval.rs` (`evaluate`),
+This is the model of `crates/solmath-stark-air/src/eval.rs` (`evaluate`),
 `src/logup.rs` and `src/poseidon.rs`. Registers start at zero except
 register 1, which holds one; rule 6 (no read before a write) makes the
 initial value of the other registers irrelevant. A block instruction

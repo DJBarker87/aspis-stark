@@ -21,9 +21,9 @@ Sources of each field. Rust paths are under `crates/`, Lean paths under
 | `cols` | 30 | `fmt:6` `COLS = 30` |
 | `base` | 27 | `fmt:7` `BASE_COLS = 27` (`EXT_COLS = 3`, `fmt:8`) |
 | `lanes` | 33 | `aspis-statement/src/pool_v1/f5w24_terminal.rs:34` `THETA_LANES_W24 = 33`; `lean436/Sound/Decision.lean:77` |
-| `helpers` | 4 | `lean436/Sound/Decision.lean:78` `sums : Trace E → Fin 4 → E`; aspis-stark-air `AIR-FORMAT.md` answer A5 (the four helper sums of the payment AIR) |
+| `helpers` | 4 | `lean436/Sound/Decision.lean:78` `sums : Trace E → Fin 4 → E`; solmath-stark-air `AIR-FORMAT.md` answer A5 (the four helper sums of the payment AIR) |
 | `links` | **139** | `aspis-statement/src/pool_v1/f5w24_copy.rs:15` `COPY_LINKS_24_COUNT = 139`; `nkmodel/Base.lean:33` `LinkNK = Fin 139` |
-| `dLink` | 24 | `nkmodel/CostNK.lean:40` `edgeNK_widths_ok` (every link width ≤ 24); aspis-stark-air `AIR-FORMAT.md` line 119 (`link_degree = 24`) |
+| `dLink` | 24 | `nkmodel/CostNK.lean:40` `edgeNK_widths_ok` (every link width ≤ 24); solmath-stark-air `AIR-FORMAT.md` line 119 (`link_degree = 24`) |
 | `openings` | 4 | `fmt:22,26` row-27 claims `4 · COLS` elements; `lean436/Sound/Decision.lean:72` |
 | `k` | 3 | `fmt:9` `OOD_POINTS = 3` |
 | `dO` | 1024 | `2^n`, `TRACE_ROWS_24 = 1024` |

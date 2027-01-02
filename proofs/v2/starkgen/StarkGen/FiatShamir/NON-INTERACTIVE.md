@@ -36,7 +36,7 @@ To instantiate the payment reduction's parser, predecessor routing, and Merkle
 completion for every registered description under both transcript seed formats
 (`SeedFormat.bound airId` and `SeedFormat.unbound`), registration enforces rule
 S12 (`StarkGen.Bytecode.s12` in `StarkGen/Bytecode/Checks.lean` and
-`validate.rs::check_scope_domains` in `crates/aspis-stark-air` at `4cb17ac2eaf`).
+`validate.rs::check_scope_domains` in `crates/solmath-stark-air` at `4cb17ac2eaf`).
 
 1. `1 <= seed_len <= 160` and `5 <= opening_len <= 255`.
 2. Count base and bit inputs in `small` and extension inputs in `ext`.

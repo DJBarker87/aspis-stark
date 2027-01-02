@@ -1,11 +1,11 @@
 # Integer registration test for one submission
 
-Replace `upper128` in `crates/aspis-stark-air/src/register.rs::config_ok128`.
+Replace `upper128` in `crates/solmath-stark-air/src/register.rs::config_ok128`.
 Keep `derive`, `config_wf` and `ok128::side`, including all three comparisons
 `t1−1 ≤ n1`, `q ≤ t1−1` and `0 < n1`. Keep all other registration checks.
 A failed derivation, overflow or false comparison returns false and
 `register` returns `Error::Security` at this step. Use the same comparison
-in `crates/aspis-stark/src/config.rs::config_ok128`. The existing diagnostic
+in `crates/solmath-stark/src/config.rs::config_ok128`. The existing diagnostic
 `bits` and `upper_le_pow2` measure the old charge.
 
 The reference sources are at `fc59273c7a5` on aspis-stark-pin.
@@ -143,7 +143,7 @@ aspis-stark-pin2 in order, including duplicates. It reads the 6,144
 agreement rows, 451 active rows, 33 S12 rows and both payments, then
 applies 4,000 mutations to each payment using one xorshift64 stream.
 No corpus row changes verdict. To regenerate, pass `--native` and the
-release binary of the unmodified `aspis-stark-air` example
+release binary of the unmodified `solmath-stark-air` example
 `lean_agreement` at `fc59273c7a5` with feature `std`. The first pass
 reads the CLI's per-index differences from an all-false input. The second
 checks all 14,725 distinct strings with those verdicts and exited 0 with

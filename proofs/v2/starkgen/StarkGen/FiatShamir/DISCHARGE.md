@@ -83,11 +83,11 @@ model would be required to transfer the result to a deployed binary.
 
 The earlier registration reference is `4cb17ac2eaf`. The verifier reference for
 `Accepts` is `d13ac37aa2b`. The command
-`git diff --stat d13ac37aa2b 4cb17ac2eaf -- crates/aspis-stark/src`
+`git diff --stat d13ac37aa2b 4cb17ac2eaf -- crates/solmath-stark/src`
 produced no output. Both source directories have Git tree ID
 `ecf04d4e6fecae10ad87c626ed23b617d854e508`.
 
-In `crates/aspis-stark-air/src`, `register.rs::register` calls
+In `crates/solmath-stark-air/src`, `register.rs::register` calls
 `validate.rs::validate`. After validating the sections and program,
 `validate_impl` calls `check_scope_domains` at line 2589. For decoded
 bytes the S12 comparisons match [section 1](NON-INTERACTIVE.md#1-registration-rule-s12).
@@ -467,7 +467,7 @@ extract a valid witness. [Acceptance.lean](Discharge/Acceptance.lean) defines
 registered scoped description with disabled masking, the verifier must
 complete the calls below with the hash lookup in the trace. The opening
 and semantic checks run on the same proof bytes. The reference is
-`crates/aspis-stark/src` at `d13ac37aa2b`. Lean models the successful
+`crates/solmath-stark/src` at `d13ac37aa2b`. Lean models the successful
 branch with mathematical field operations and collapses failure to
 `none`. Allocation and diagnostic output are outside the predicate.
 The correspondence table is for subsequent Charon/Aeneas refinement.
@@ -552,7 +552,7 @@ the verifier's transcript.
 
 The comparison uses [Schedule.lean](Schedule.lean) with
 [Grammar.position](Grammar.lean), [Rust.packing](Discharge/Packing.lean)
-and the Rust sources at `d13ac37aa2b` in `crates/aspis-stark/src`.
+and the Rust sources at `d13ac37aa2b` in `crates/solmath-stark/src`.
 The rows below follow `semantic.rs`, `transcript.rs`, `verify.rs` and
 `fold.rs`. Indices start at zero except the explicit affine columns.
 F reads the digest as eight little-endian u32 words, least significant

@@ -1,0 +1,15 @@
+[package]
+name = "solmath-stark-gadgets"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Gadget library for the solmath-stark circuit API: booleans, selection, zero tests, range checks, limbed amounts, Poseidon2-24 hashing and Merkle paths"
+
+[features]
+default = []
+threads = ["solmath-stark-circuit/threads"]
+
+[dependencies]
+solmath-stark-circuit = { path = "../solmath-stark-circuit" }
+solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31", "poseidon2"] }

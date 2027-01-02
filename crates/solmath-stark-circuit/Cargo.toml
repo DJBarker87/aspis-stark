@@ -1,0 +1,18 @@
+[package]
+name = "solmath-stark-circuit"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Circuit-writing API for the solmath-stark verifier: named columns, expressions and row selectors compiled to an AIR description"
+
+[features]
+default = []
+threads = ["solmath-stark-prover/threads"]
+
+[dependencies]
+solmath-stark = { path = "../solmath-stark" }
+solmath-stark-air = { path = "../solmath-stark-air", features = ["builder"] }
+solmath-stark-prover = { path = "../solmath-stark-prover" }
+solmath-fields = { version = "=0.1.0", default-features = false, features = ["m31", "poseidon2"] }
+sha2 = "=0.10.9"

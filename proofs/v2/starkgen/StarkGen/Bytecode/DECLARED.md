@@ -25,7 +25,7 @@ boundary dictionary, so bit s in word groups[b] belongs to coefficient
 16b+s. In a pair of width 2w, power l uses block start + stride t + ⌊l/w⌋
 and slot l mod w. A table lists the indices in round-major order.
 
-The following functions are in `crates/aspis-stark-air/src` at
+The following functions are in `crates/solmath-stark-air/src` at
 `0fc426ba872`. The predicate `Declared.Accepted` works on complete decoded
 records. It includes the following checks.
 

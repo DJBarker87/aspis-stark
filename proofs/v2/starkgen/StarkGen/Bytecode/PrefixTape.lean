@@ -1,7 +1,7 @@
 import StarkGen.Bytecode.PrefixWrites
 import StarkGen.Bytecode.PrefixMessages
 
-/-! Observation columns of aspis-stark-prover/src/prefix.rs::ranks.
+/-! Observation columns of solmath-stark-prover/src/prefix.rs::ranks.
 The query inputs here are the line nodes after domain correction. -/
 noncomputable section
 namespace StarkGen.Zk.Prefix

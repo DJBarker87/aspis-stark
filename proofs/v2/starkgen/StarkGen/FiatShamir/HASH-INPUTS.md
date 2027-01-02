@@ -98,8 +98,8 @@ every 32-byte string s.
     advance(s, [0,0,0]) = s ++ [2,0,0,0] = s ++ le32(2) = salt(s, 2)
 
 The verifier appends the successful counters in
-`aspis-stark/src/transcript.rs:227–235`. The prover hashes each tree
-seed and a little-endian index in `aspis-stark-prover/src/commit.rs:12–16,149–153`.
+`solmath-stark/src/transcript.rs:227–235`. The prover hashes each tree
+seed and a little-endian index in `solmath-stark-prover/src/commit.rs:12–16,149–153`.
 The explicit mode for the ordinary payment layouts accepts caller-supplied
 salt seeds (`air.rs:494–504,569–572`). Neither format contains a domain
 or variant field. Restricting the opening domain cannot affect this pair.
@@ -141,8 +141,8 @@ gives the converse. The payment opening domain begins with `55`.
 ## Transcript inputs
 
 Rust paths refer to the source revision in [the receipts](salt-receipts.txt).
-Below, V denotes `crates/aspis-stark/src` and P denotes
-`crates/aspis-stark-prover/src`. Concatenation joins the slices without
+Below, V denotes `crates/solmath-stark/src` and P denotes
+`crates/solmath-stark-prover/src`. Concatenation joins the slices without
 delimiters. Brackets contain individual bytes in decimal unless prefixed
 by 0x. U(x) is a four-byte little-endian integer. States, roots, seeds,
 salts and identifiers each occupy 32 bytes. An F element occupies five
@@ -179,7 +179,7 @@ equals four times the number of small values plus twenty times the number
 of extension values. Both registered versions use the bound seed.
 The core also supports the unbound seed for hand-written configurations.
 The program hashes the description during registration and the public
-bytes after successful verification (`programs/aspis-stark-verifier/src/lib.rs:94–97,172,193,237,281–284`).
+bytes after successful verification (`programs/solmath-stark-verifier/src/lib.rs:94–97,172,193,237,281–284`).
 The prover computes the AIR identifier in P/air.rs:521 and again for
 PREFIX in P/prefix.rs:226. See V/semantic.rs:29–65,191–218 and
 V/transcript.rs:19–235 for the hash calls. The query sampler reads eight

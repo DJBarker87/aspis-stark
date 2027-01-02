@@ -3,7 +3,7 @@ import Mathlib.Data.List.Basic
 /-!
 # Abstract syntax of a decoded AIR description
 
-The structured form of a description of `crates/aspis-stark-air/AIR-FORMAT.md`
+The structured form of a description of `crates/solmath-stark-air/AIR-FORMAT.md`
 (versions 1 and 2). Section numbers refer to that file. The byte framing of
 sections 3.1 and 8 (magic, lengths, canonical encoding) and the fields read
 only by the verifier core (proof magic) have no

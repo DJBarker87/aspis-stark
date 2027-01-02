@@ -90,7 +90,7 @@ salts, eight-attempt schedule and challenge guard (OWN-MASK.md lines
 the same function of witness, mask and coins, by the Rust code and the
 table equality. That Rust correspondence has no Lean proof.
 
-The differences are in the transcript. `aspis-stark/src/semantic.rs:30`
+The differences are in the transcript. `solmath-stark/src/semantic.rs:30`
 (`seed`) hashes the seed domain, binding byte 1 followed by the 32-byte
 AIR identifier, the public length and the 1,216-byte public projection,
 where the V2 seed has binding byte 0 and the full statement (OWN-MASK.md

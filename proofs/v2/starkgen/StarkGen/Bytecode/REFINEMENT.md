@@ -2,8 +2,8 @@
 
 The source pin is `archive/aspis-stark-fix` at
 `d13ac37aa2b058d6f49932ff825d7b0d52280eac`. Paths below start at
-`crates/aspis-stark-prover/src` (P), `crates/aspis-stark-air/src` (A),
-`crates/aspis-stark/src` (V) and `crates/aspis-stark-circuit/src` (C).
+`crates/solmath-stark-prover/src` (P), `crates/solmath-stark-air/src` (A),
+`crates/solmath-stark/src` (V) and `crates/solmath-stark-circuit/src` (C).
 Filenames with prefix S refer to the `solmath-fields` 0.1.0 source
 directory `src`. Each row specifies a function postcondition for the
 translated program. A named phase restricts the postcondition to that

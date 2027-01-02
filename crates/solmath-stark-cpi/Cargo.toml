@@ -1,0 +1,19 @@
+[package]
+name = "solmath-stark-cpi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Calling the solmath-stark verifier from a Solana program: program ids, the VERIFY instruction and the return-data check"
+
+[features]
+default = ["program"]
+# Instruction builder, return-data check and invoke helper on solana-program types.
+# Without it the crate is byte-level only and has no dependencies.
+program = ["dep:solana-program"]
+
+[dependencies]
+solana-program = { version = "=2.3.0", optional = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

@@ -1,6 +1,6 @@
-# aspis-stark on Solana devnet
+# solmath-stark on Solana devnet
 
-Deployment, in-place upgrades, and end-to-end client verification of `aspis-stark-verifier` and `aspis-stark-example-caller` on Solana devnet (`EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`, `solana-core 4.5.2`), reusing the deployed Aspis V2 staging program `aspis-upload`.
+Deployment, in-place upgrades, and end-to-end client verification of `solmath-stark-verifier` and `solmath-stark-example-caller` on Solana devnet (`EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`, `solana-core 4.5.2`), reusing the deployed Aspis V2 staging program `aspis-upload`.
 
 ## Deployed programs
 
@@ -8,43 +8,43 @@ All three programs are Loader V3 upgradeable deployments under authority `CVZJcA
 
 | Program | Status | Program ID | ProgramData | ELF bytes | ELF SHA-256 | Latest deploy/upgrade transaction (slot) |
 |---|---|---|---:|---:|---|---|
-| `aspis-stark-verifier` | Upgraded | `JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x` | `FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR` | 924,288 | `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6` | `KNDWPNSaUMdw4KLcuMQN8mWS7pQCDm751htV11hQimvovbK6sZacQGwhaknLqhcodFWSVoWLtbddF1hrdYYwpd1` (539741699) |
-| `aspis-stark-example-caller` | Upgraded | `5K3Gd8LNFLbBA2jEDhUB79utZPdwXkimE2Sa8375jEK` | `5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39` | 30,576 | `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426` | `2JN1KrmXkzUPgusapuJFgjerjycnHGSB5ds2CX5mSSsiYdaApUxmc7cxwRZqRYCLQx19k7nrkdKZCS5vETR3QHJq` (539742154) |
+| `solmath-stark-verifier` | Upgraded | `JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x` | `FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR` | 924,288 | `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6` | `KNDWPNSaUMdw4KLcuMQN8mWS7pQCDm751htV11hQimvovbK6sZacQGwhaknLqhcodFWSVoWLtbddF1hrdYYwpd1` (539741699) |
+| `solmath-stark-example-caller` | Upgraded | `5K3Gd8LNFLbBA2jEDhUB79utZPdwXkimE2Sa8375jEK` | `5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39` | 30,576 | `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426` | `2JN1KrmXkzUPgusapuJFgjerjycnHGSB5ds2CX5mSSsiYdaApUxmc7cxwRZqRYCLQx19k7nrkdKZCS5vETR3QHJq` (539742154) |
 | `aspis-upload` | Reused | `6PYiup2nQ8CoYtRSYwzev4YX2t1n9ZY3wXEC7VYZx7Kk` | `D49x4vbZeAgw43GdDxbeKtxrMwbpakUN8eEmGuGr6gEM` | 19,512 | `cd59a36ca0425310b96e25a7908f2bdd6bb848af65ac9b324bcea10c7ac7071f` | Reused from Aspis V2 devnet |
 
 The upgrade authority is kept on devnet so that deployment SOL can be recovered by closing the programs later. Because the verifier program is upgradeable on devnet, AIR-account immutability on devnet rests on that upgrade authority (an immutable production deployment sets the upgrade authority to `None`).
 
-`aspis-upload` is reused as-is: its accounts are header-free raw buffers derived via `CreateAccountWithSeed(payer, seed, upload_program_id)` with `WRITE = 0x01` and `CLOSE = 0x02`, so staging accounts for `aspis-stark` do not collide with any other consumer.
+`aspis-upload` is reused as-is: its accounts are header-free raw buffers derived via `CreateAccountWithSeed(payer, seed, upload_program_id)` with `WRITE = 0x01` and `CLOSE = 0x02`, so staging accounts for `solmath-stark` do not collide with any other consumer.
 
 ### Deployment and in-place upgrade history
 
 1. **Initial v1 deployment** (slot 539474916):
-   - `aspis-stark-verifier`: 775,696 B, sha256 `28892b9ca05ffa5dee5789b3d4ad3b019b2821115dd3797d1753d3e0d23a253f`, tx `2YApFbo8m1xjnED3SGywDM1LPxFrmEFAzRKSx15Azc2V8KEYiAEitZPBQvkcPuggCWtj8TAZrirz5PEw15gbaDHC`.
-   - `aspis-stark-example-caller`: 26,248 B, sha256 `5b38c97a5023af5992debb183e0812c43bd1855ba68c1d220834f5a6916311df`, tx `5ZWEMePqG77zrSj9QMV9RLWZfjVpwVzJN7tMV4JTuUsXoh2AKsFU5Dt1BMGbDfsxDhtRK1TxVujzpqJv7Brew2v8`.
-   - Deployment balance delta (rent rate 2,575 lamports/byte + 329,600 lamports base): 2,070,746,350 lamports (`aspis-stark-verifier` 1,998,284,975 + `aspis-stark-example-caller` 68,456,375 + fees 4,005,000).
+   - `solmath-stark-verifier`: 775,696 B, sha256 `28892b9ca05ffa5dee5789b3d4ad3b019b2821115dd3797d1753d3e0d23a253f`, tx `2YApFbo8m1xjnED3SGywDM1LPxFrmEFAzRKSx15Azc2V8KEYiAEitZPBQvkcPuggCWtj8TAZrirz5PEw15gbaDHC`.
+   - `solmath-stark-example-caller`: 26,248 B, sha256 `5b38c97a5023af5992debb183e0812c43bd1855ba68c1d220834f5a6916311df`, tx `5ZWEMePqG77zrSj9QMV9RLWZfjVpwVzJN7tMV4JTuUsXoh2AKsFU5Dt1BMGbDfsxDhtRK1TxVujzpqJv7Brew2v8`.
+   - Deployment balance delta (rent rate 2,575 lamports/byte + 329,600 lamports base): 2,070,746,350 lamports (`solmath-stark-verifier` 1,998,284,975 + `solmath-stark-example-caller` 68,456,375 + fees 4,005,000).
 
 2. **In-place v2 upgrade** (adding v2 AIR format, prefix masking, lane-packed/run-encoded schedules, S8–S11 registration enforcement):
-   - `aspis-stark-verifier` ProgramData extended by 110,320 bytes (775,696 to 886,016 bytes): tx `5MJjsH3LXTCMrVGQE1VtTdHgdR8KEjHPigZovqnNwrNiHAYKca2c5qJnfsGuSsChRi5RLfumRem3yC6xcMbafzdQ` (slot 539536584), 284,079,000 lamports (284,074,000 rent + 5,000 fee).
-   - `aspis-stark-example-caller` upgraded in place: 26,248 B, tx `5Dso3WWWuotnUVqGxCeLpQ95PRDQb6rEVgFaiRsJDC7ms7RqdRpRbGCsSXoj45eMc1VM5yjR9kLiXQvNuQZcXKgC` (slot 539537888), 165,000 lamports fees (buffer rent refunded atomically).
-   - `aspis-stark-verifier` upgraded in place: 886,016 B, sha256 `37d3b0dca6fc374f3130ebec914605fa6bc950f229ed49a5e208b8404452f82d`, tx `C97rpMnmivaXyxk26LqvjgRx73qk6rMvzHCjnKqCogSbMoWhRDXs5gfGDhQjjCMgkvNeiiHbkMXrxtvGP5SRPTx` (slot 539538567), 4,940,000 lamports fees (buffer rent refunded atomically).
+   - `solmath-stark-verifier` ProgramData extended by 110,320 bytes (775,696 to 886,016 bytes): tx `5MJjsH3LXTCMrVGQE1VtTdHgdR8KEjHPigZovqnNwrNiHAYKca2c5qJnfsGuSsChRi5RLfumRem3yC6xcMbafzdQ` (slot 539536584), 284,079,000 lamports (284,074,000 rent + 5,000 fee).
+   - `solmath-stark-example-caller` upgraded in place: 26,248 B, tx `5Dso3WWWuotnUVqGxCeLpQ95PRDQb6rEVgFaiRsJDC7ms7RqdRpRbGCsSXoj45eMc1VM5yjR9kLiXQvNuQZcXKgC` (slot 539537888), 165,000 lamports fees (buffer rent refunded atomically).
+   - `solmath-stark-verifier` upgraded in place: 886,016 B, sha256 `37d3b0dca6fc374f3130ebec914605fa6bc950f229ed49a5e208b8404452f82d`, tx `C97rpMnmivaXyxk26LqvjgRx73qk6rMvzHCjnKqCogSbMoWhRDXs5gfGDhQjjCMgkvNeiiHbkMXrxtvGP5SRPTx` (slot 539538567), 4,940,000 lamports fees (buffer rent refunded atomically).
 
 3. **In-place active-row and S9 distinct-helper upgrade** (adding `FLAG_INTERVAL` / `FLAG_ACTIVE_RUNS` multilinear gating and rule S9 `Error::ScopeHelperAlias` = `0x126`):
-   - `aspis-stark-verifier` ProgramData extended by 11,136 bytes (886,016 to 897,152 bytes): tx `54eJmddZQTo14HTVVhAFzVGAmc3MkRjnQNzPHoEc2uFTS4ANrj5ArcqQx13pG5858pXUQvkwWAmhaMfnsy3988Py` (slot 539569306), 28,680,200 lamports (28,675,200 rent + 5,000 fee).
-   - `aspis-stark-example-caller` upgraded in place: 26,248 B, sha256 `5b38c97a5023af5992debb183e0812c43bd1855ba68c1d220834f5a6916311df`, tx `2Q2mqp3Cxs6gS7dRJkkKY1G4Gj4YFGfRMYgeZHh6xfYUDQBuJyjE3cXhQAXNKTRaZuqNLwQ6BfxRnaQTkov2y5Ly` (slot 539570180), 165,000 lamports fees (buffer rent 68,013,475 refunded atomically).
-   - `aspis-stark-verifier` upgraded in place: 897,152 B, sha256 `65ee3d8c77450cdbc110af39c4b7282e80839d34efd405b6144334da4de455de`, tx `VqzTwHia7kqDCgRZ5oXXWQ6jstQYjUouLPtjN7gAcCf4fkLHPdxCCXrtwWpZ2Fwxmn8GfvEJ82FpDHwdEZ4GFUo` (slot 539570744), 5,000,000 lamports fees (buffer rent 2,310,591,275 refunded atomically).
+   - `solmath-stark-verifier` ProgramData extended by 11,136 bytes (886,016 to 897,152 bytes): tx `54eJmddZQTo14HTVVhAFzVGAmc3MkRjnQNzPHoEc2uFTS4ANrj5ArcqQx13pG5858pXUQvkwWAmhaMfnsy3988Py` (slot 539569306), 28,680,200 lamports (28,675,200 rent + 5,000 fee).
+   - `solmath-stark-example-caller` upgraded in place: 26,248 B, sha256 `5b38c97a5023af5992debb183e0812c43bd1855ba68c1d220834f5a6916311df`, tx `2Q2mqp3Cxs6gS7dRJkkKY1G4Gj4YFGfRMYgeZHh6xfYUDQBuJyjE3cXhQAXNKTRaZuqNLwQ6BfxRnaQTkov2y5Ly` (slot 539570180), 165,000 lamports fees (buffer rent 68,013,475 refunded atomically).
+   - `solmath-stark-verifier` upgraded in place: 897,152 B, sha256 `65ee3d8c77450cdbc110af39c4b7282e80839d34efd405b6144334da4de455de`, tx `VqzTwHia7kqDCgRZ5oXXWQ6jstQYjUouLPtjN7gAcCf4fkLHPdxCCXrtwWpZ2Fwxmn8GfvEJ82FpDHwdEZ4GFUo` (slot 539570744), 5,000,000 lamports fees (buffer rent 2,310,591,275 refunded atomically).
 
 4. **In-place author-declared mask placement upgrade** (adding `FLAG_DECLARED = 32` for author-declared mask coefficient positions and boundary weights, alongside active-row masking and S9):
-   - `aspis-stark-verifier` ProgramData extended by 13,760 bytes (897,152 to 910,912 bytes): tx `2bAtcaA82ReMxdE7Gd8S2UUqwsjajjhUnKubjkFr7sMTzZqyNQHA6Z138aCJDy1oemE4vwjTQNDJaCV69vCof8AB` (slot 539587843), 35,437,000 lamports (35,432,000 rent + 5,000 fee).
-   - `aspis-stark-example-caller` unchanged: built ELF (26,248 B, sha256 `5b38c97a5023af5992debb183e0812c43bd1855ba68c1d220834f5a6916311df`) is bit-identical to the deployed slot-539570180 binary.
-   - `aspis-stark-verifier` upgraded in place: 910,912 B, sha256 `a17cab7ed6385e31350c0ca8240c0165a7711846cecbd9ca22fa1c7fc8c62d27`, tx `5t9ePJ31Ax5QtzYicwzxaBVnCDACZtpSkXRtgi3BNJuzFmpBV2WajvBHRYvbK526GyXwycPrfWBHGabhpnzdD4cu` (slot 539589013, 2,370 CU), 5,120,000 lamports fees (buffer rent 2,346,023,275 refunded atomically).
+   - `solmath-stark-verifier` ProgramData extended by 13,760 bytes (897,152 to 910,912 bytes): tx `2bAtcaA82ReMxdE7Gd8S2UUqwsjajjhUnKubjkFr7sMTzZqyNQHA6Z138aCJDy1oemE4vwjTQNDJaCV69vCof8AB` (slot 539587843), 35,437,000 lamports (35,432,000 rent + 5,000 fee).
+   - `solmath-stark-example-caller` unchanged: built ELF (26,248 B, sha256 `5b38c97a5023af5992debb183e0812c43bd1855ba68c1d220834f5a6916311df`) is bit-identical to the deployed slot-539570180 binary.
+   - `solmath-stark-verifier` upgraded in place: 910,912 B, sha256 `a17cab7ed6385e31350c0ca8240c0165a7711846cecbd9ca22fa1c7fc8c62d27`, tx `5t9ePJ31Ax5QtzYicwzxaBVnCDACZtpSkXRtgi3BNJuzFmpBV2WajvBHRYvbK526GyXwycPrfWBHGabhpnzdD4cu` (slot 539589013, 2,370 CU), 5,120,000 lamports fees (buffer rent 2,346,023,275 refunded atomically).
 
 5. **In-place pin2 upgrade** (adding sBPF v3 VERIFY compute reductions, per-submission integer `fits128` registration test (`0x118`), S12 domain-separation check (`0x127`), B3 `10,239`-byte public-input cap (`0x108`), B1 authenticated/delegated `105`-byte caller record, and F3 trailing-bound CPI verification `SOURCE_BOUND_INLINE` / `SOURCE_BOUND_ACCOUNT`):
    - Authority balance before upgrade: `10,178,875,492` lamports.
-   - `aspis-stark-verifier` ProgramData (`FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR`) extended by 13,376 bytes (910,912 to 924,288 bytes): tx `3KwTwYZ9KV4JXo7VpKAxruCVcGD84FDteaA85GhkBLThCvWqxgv3ukMq1FdTEMTFWv1w4GzdqZTkxQKn5n9ChLYb` (slot 539741218, 2,520 CU), 34,448,200 lamports (34,443,200 rent + 5,000 fee).
-   - `aspis-stark-verifier` upgraded in place: 924,288 B, sha256 `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`, tx `KNDWPNSaUMdw4KLcuMQN8mWS7pQCDm751htV11hQimvovbK6sZacQGwhaknLqhcodFWSVoWLtbddF1hrdYYwpd1` (slot 539741699, 2,370 CU), 4,585,000 lamports fees (buffer rent refunded atomically).
-   - `aspis-stark-example-caller` ProgramData (`5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39`) extended by 10,240 bytes (26,248 to 36,488 bytes, minimum Loader V3 increment): tx `2nEBueuaMAguKHRgtEFz9V6gc9isPPnyyzxuwomaBqbdemvpXS14HcCMAvqHH3ohxudAmxhFk4CLwghRFfc4vX5E` (slot 539742066, 2,520 CU).
+   - `solmath-stark-verifier` ProgramData (`FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR`) extended by 13,376 bytes (910,912 to 924,288 bytes): tx `3KwTwYZ9KV4JXo7VpKAxruCVcGD84FDteaA85GhkBLThCvWqxgv3ukMq1FdTEMTFWv1w4GzdqZTkxQKn5n9ChLYb` (slot 539741218, 2,520 CU), 34,448,200 lamports (34,443,200 rent + 5,000 fee).
+   - `solmath-stark-verifier` upgraded in place: 924,288 B, sha256 `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`, tx `KNDWPNSaUMdw4KLcuMQN8mWS7pQCDm751htV11hQimvovbK6sZacQGwhaknLqhcodFWSVoWLtbddF1hrdYYwpd1` (slot 539741699, 2,370 CU), 4,585,000 lamports fees (buffer rent refunded atomically).
+   - `solmath-stark-example-caller` ProgramData (`5YcapScNHy8nysiDNk4dySmsoyvttmaqFYjAiihfRP39`) extended by 10,240 bytes (26,248 to 36,488 bytes, minimum Loader V3 increment): tx `2nEBueuaMAguKHRgtEFz9V6gc9isPPnyyzxuwomaBqbdemvpXS14HcCMAvqHH3ohxudAmxhFk4CLwghRFfc4vX5E` (slot 539742066, 2,520 CU).
    - Record account migration (73 B to `RECORD_BYTES = 105` B with 32-byte zeroed delegate slot, preserving existing 73-byte record contents and topping up 82,400 lamports rent each to 599,975 lamports): temporary authority-gated resize binary deployed in tx `MxPwy6WD14hUUK7b2677j91utMgHCWDdFEw9CpgjfEypAFZVEdSYzfrXNdkih31gFUikHN653fyZLXx5pPiHDfp` (slot 539742101); all three existing caller record accounts (`Bc6yb3WP9WeG3LaEPVYw1a9LxzLoTaD5gKxJ2MyKKdRo` count=37, `EVn2RCLdMcFvKdPuGhf5dT9nK6EADpWzz9oXCUghDxv` count=4, `AsCf4faBkwz64ZR12Ms7NQPEdVEkq8YnW8Uq4xMMBiHf` count=4) resized in place in tx `5mj5GYu4wG56DjX3GzG1xYN33MiZ1yjoCsDNyo3LXvkZ1FZA4UD2U6MayPkq6DAuLUgw2ojyxx2sgck4ZsVQvb7i` (slot 539742116, 1,531 CU).
-   - `aspis-stark-example-caller` extended for final ELF in tx `38s8SmgoUJbiFtYhnLV2R69uvyiejpYX3EADUkUtTqEtedscuCccjRse5Zdm8qi2xdXeREFE4mYhSAbQCAaiEyUD` (slot 539742138, 5,040 CU) and upgraded in place to the pinned reproducible ELF: 30,576 B (ProgramData truncated to 30,576 B), sha256 `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`, tx `2JN1KrmXkzUPgusapuJFgjerjycnHGSB5ds2CX5mSSsiYdaApUxmc7cxwRZqRYCLQx19k7nrkdKZCS5vETR3QHJq` (slot 539742154, 2,370 CU).
+   - `solmath-stark-example-caller` extended for final ELF in tx `38s8SmgoUJbiFtYhnLV2R69uvyiejpYX3EADUkUtTqEtedscuCccjRse5Zdm8qi2xdXeREFE4mYhSAbQCAaiEyUD` (slot 539742138, 5,040 CU) and upgraded in place to the pinned reproducible ELF: 30,576 B (ProgramData truncated to 30,576 B), sha256 `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`, tx `2JN1KrmXkzUPgusapuJFgjerjycnHGSB5ds2CX5mSSsiYdaApUxmc7cxwRZqRYCLQx19k7nrkdKZCS5vETR3QHJq` (slot 539742154, 2,370 CU).
    - `aspis-upload` (`6PYiup2nQ8CoYtRSYwzev4YX2t1n9ZY3wXEC7VYZx7Kk`) unchanged (deployed 19,512 B binary remains wire-compatible; reproducible build from `7898c12bd83` verified at 22,040 B, sha256 `5f0829cb2fb8061f344734b614df163c20c457cc82d6d5a62a698fc8ac49507c`).
 
 ### Deployed-binary verification
@@ -54,18 +54,18 @@ Both deployed programs were dumped from devnet and compared byte-for-byte agains
 ```sh
 solana -u "$DEVNET_RPC_URL" program dump JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x dumped_verifier.so
 solana -u "$DEVNET_RPC_URL" program dump 5K3Gd8LNFLbBA2jEDhUB79utZPdwXkimE2Sa8375jEK dumped_caller.so
-shasum -a 256 aspis_stark_verifier.so dumped_verifier.so
-shasum -a 256 aspis_stark_example_caller.so dumped_caller.so
+shasum -a 256 solmath_stark_verifier.so dumped_verifier.so
+shasum -a 256 solmath_stark_example_caller.so dumped_caller.so
 ```
 
 Results (bit-identical via `cmp -s`):
 
-- `aspis_stark_verifier.so` / `dumped_verifier.so`: 924,288 bytes, SHA-256 `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`.
-- `aspis_stark_example_caller.so` / `dumped_caller.so`: 30,576 bytes, SHA-256 `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`.
+- `solmath_stark_verifier.so` / `dumped_verifier.so`: 924,288 bytes, SHA-256 `2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`.
+- `solmath_stark_example_caller.so` / `dumped_caller.so`: 30,576 bytes, SHA-256 `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`.
 
 ## Build recipe
 
-Built on Linux x86_64 with `programs/aspis-stark-verifier/build-sbf.sh` (Solana platform-tools `v1.57`, `--arch v3`, `--offline -- --locked`):
+Built on Linux x86_64 with `programs/solmath-stark-verifier/build-sbf.sh` (Solana platform-tools `v1.57`, `--arch v3`, `--offline -- --locked`):
 
 ```sh
 CARGO_PROFILE_RELEASE_LTO=fat \
@@ -78,17 +78,17 @@ cargo-build-sbf --manifest-path programs/<name>/Cargo.toml \
 
 Current build outputs:
 
-- `aspis_stark_verifier.so`: 924,288 bytes, 0 frame overflows, largest stack frame 2,864 of 4,096 bytes (`aspis_stark::fold::final_message_at_g`).
-- `aspis_stark_example_caller.so`: 30,576 bytes, 0 frame overflows, largest stack frame 432 of 4,096 bytes (`aspis_stark_cpi::program::invoke_verify_with_id`).
+- `solmath_stark_verifier.so`: 924,288 bytes, 0 frame overflows, largest stack frame 2,864 of 4,096 bytes (`solmath_stark::fold::final_message_at_g`).
+- `solmath_stark_example_caller.so`: 30,576 bytes, 0 frame overflows, largest stack frame 432 of 4,096 bytes (`solmath_stark_cpi::program::invoke_verify_with_id`).
 
 ### Build reproducibility
 
-Two independent builds of `programs/aspis-stark-verifier` from the same source tree at revision `45c08fddea2` (unchanged in `Cargo.toml`, `Cargo.lock`, `crates/`, and `programs/` through `a820e952473`, which touched only Markdown documentation) produce the exact same ELF size (`910,912` bytes) but different SHA-256 digests when built from different checkout paths (for example, `a17cab7e…` vs `9eb75bff…`, or two clean test checkouts `3529e73906d375c1…` vs `c36c5437b36401c1…`, differing in `61,546` bytes across `.rodata` and `.text`).
+Two independent builds of `programs/solmath-stark-verifier` from the same source tree at revision `45c08fddea2` (unchanged in `Cargo.toml`, `Cargo.lock`, `crates/`, and `programs/` through `a820e952473`, which touched only Markdown documentation) produce the exact same ELF size (`910,912` bytes) but different SHA-256 digests when built from different checkout paths (for example, `a17cab7e…` vs `9eb75bff…`, or two clean test checkouts `3529e73906d375c1…` vs `c36c5437b36401c1…`, differing in `61,546` bytes across `.rodata` and `.text`).
 
 Cause:
 
 - Cargo hashes the canonical absolute filesystem path (`file://<realpath>`) of every local `path = "…"` dependency into its `-C metadata` disambiguator (`Cs<11-char>` in Rust v0 symbol mangling).
-- Across two checkout paths with the same toolchain (`solana-cargo-build-sbf 2.3.0`, platform-tools `v1.57`, `rustc 1.95.0-dev (ae660768a 2026-08-17)`, LLVM `22.1.2-rust-dev`), all `std`/`core`/`alloc` and crates.io dependency metadata hashes stay identical; only the three local path crates (`aspis_stark`, `aspis_stark_air`, `aspis_stark_verifier`) change metadata hash.
+- Across two checkout paths with the same toolchain (`solana-cargo-build-sbf 2.3.0`, platform-tools `v1.57`, `rustc 1.95.0-dev (ae660768a 2026-08-17)`, LLVM `22.1.2-rust-dev`), all `std`/`core`/`alloc` and crates.io dependency metadata hashes stay identical; only the three local path crates (`solmath_stark`, `solmath_stark_air`, `solmath_stark_verifier`) change metadata hash.
 - No absolute workspace paths are embedded in the stripped `.so` (`.rodata` contains only crate-relative source paths such as `src/lib.rs`), and disassembly contains the exact same multiset of `305` functions with identical instruction counts. The changed mangled names alter fat-LTO / linker placement order in `.text` and `.rodata`, permuting addresses and offsets while preserving the `910,912`-byte size.
 - Rebuilding from the same canonical source path into a different `OUT_DIR` / `CARGO_TARGET_DIR` is bit-for-bit identical (`3529e73906d375c1ffb01f53960d06baf54bd5c7e0fe94600540a94cf4791150` across two independent target directories).
 
@@ -115,7 +115,7 @@ Passing the same fixed `BUILD_DIR` (with `--features harness-ids` when building 
 
 ## End-to-end client verification on devnet (post-upgrade, ELF `2d070bf8...`)
 
-Run against upgraded `aspis-stark-verifier` (`2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`, slot 539741699) and `aspis-stark-example-caller` (`e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`, slot 539742154) with `aspis-stark-client` defaults (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
+Run against upgraded `solmath-stark-verifier` (`2d070bf83f08f949acda4bb6ff58c10a8abaedb03a8170b0b0c637197d12c1c6`, slot 539741699) and `solmath-stark-example-caller` (`e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426`, slot 539742154) with `solmath-stark-client` defaults (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
 
 ### Default masked template registrations (`A=922`, `bound_len=9`, C1 `slot_nodes[2] += 2`)
 
@@ -132,7 +132,7 @@ The `0` / `-1,500` / `+1,500` CU differences against `PIN-CANDIDATE.md` LiteSVM 
 
 ### On-chain VERIFY table (post-upgrade, ELF `2d070bf8...` + caller `e82b98ce...`)
 
-Every circuit below was verified through `aspis-stark-example-caller` (record `Bc6yb3WP9WeG3LaEPVYw1a9LxzLoTaD5gKxJ2MyKKdRo`, `count` incremented from `37` to `49`), checking `ASTKRES1 ‖ air_id ‖ SHA-256(public) ‖ 0x01` return data and closing every proof and public-input staging account after verification. The four updated default masked templates were each verified through both trailing-bound caller sources (`SOURCE_BOUND_INLINE` = 3 and `SOURCE_BOUND_ACCOUNT` = 4):
+Every circuit below was verified through `solmath-stark-example-caller` (record `Bc6yb3WP9WeG3LaEPVYw1a9LxzLoTaD5gKxJ2MyKKdRo`, `count` incremented from `37` to `49`), checking `ASTKRES1 ‖ air_id ‖ SHA-256(public) ‖ 0x01` return data and closing every proof and public-input staging account after verification. The four updated default masked templates were each verified through both trailing-bound caller sources (`SOURCE_BOUND_INLINE` = 3 and `SOURCE_BOUND_ACCOUNT` = 4):
 
 | Circuit | Source | Desc (B) | Proof (B) | Devnet tx CU | Devnet verifier CU | Caller CU | LiteSVM verifier CU | LiteSVM tx CU | Delta (ver / tx) | CU limit | Verify tx (B) | Verify signature (slot) | Proof close signature (slot, refund) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|---|
@@ -149,11 +149,11 @@ Every circuit below was verified through `aspis-stark-example-caller` (record `B
 | `range_check` default (`3293f6bc...`) | `SOURCE_BOUND_INLINE` | 3,376 | 65,184 | 884,480 | 873,486 | 10,994 | 868,081 | 871,970 | `+5,405` / `+12,510` | 1,164,544 | 446 | `2311afo42xVrScGssbPSuycTH39LtKD67V4jyyQQWPdvFK5RwLG5D3Hp96LiqspK3SCXxchJbzjN1df94PRjZNio` (539744960) | `5vW2MU78V444CeW9cUpr3wGEhyHEk3vJ7uguvZ2BnabQApbR4c9HBMY77Gj52DKNKRn2ZUMR8jpdmnj4ouA1hAJD` (539744995, 168,178,400) |
 | `range_check` default (`3293f6bc...`) | `SOURCE_BOUND_ACCOUNT` | 3,376 | 65,184 | 884,685 | 873,486 | 11,199 | 868,081 | 871,970 | `+5,405` / `+12,715` | 1,164,544 | 395 | `3f3XKTgzVLQeHsxh29zhVLk8A92XVEy9h4uagU9mHg1qydnH1k8KMoESxdqiAgFnkZfngqpmpFMP72iPdquBsx78` (539744980) | Public closed `2ANBnrri8XRQar8z6aEpaaXoMoFYf7nX6p3NwxWsY9iSiihsvd12LLikf7uao3mxxxvky2PjB2yZbPmjhzvA1gxi` (539744988, 545,900) |
 
-Comparison with `crates/aspis-stark/PIN-CANDIDATE.md` LiteSVM figures:
+Comparison with `crates/solmath-stark/PIN-CANDIDATE.md` LiteSVM figures:
 
 - Identical proof bytes and caller path (`payment_own0` and `payment_own1`): exact **`0` CU** difference in both inner verifier CU (`988,845` and `992,306`) and total transaction CU (`993,530` and `996,991`), confirming devnet `solana-core 4.5.2` and LiteSVM (`Agave 4.2.1`) meter sBPF v3 identically.
 - Verifier CU deltas on `fib` (`-1,109`), `chain` (`+6,545`), `allowlist` (`-867`), `claim` (`-280`), `preimage` (`+488`), and `range_check` (`+5,405`): proof-specific Fiat-Shamir query positions (different prover seeds for `fib`/`chain` and authority pubkey bound recipient vs `[0x41..0x44; 32]` in `templates.rs`) vary the deduplicated Merkle multiproof sibling count; every measurement remains `115k–281k` CU below its static ceiling.
-- Caller CU deltas: `PIN-CANDIDATE.md` section 4.2 measured the four templates with unbounded `SOURCE_INLINE` (`3,864–3,902` caller CU). On devnet, `SOURCE_BOUND_INLINE` uses `10,969–11,007` caller CU (`~+7,100` CU for `check_trailing_bound_bytes32` limb decoding and the 6th recipient account) and `SOURCE_BOUND_ACCOUNT` uses `11,174–11,212` caller CU (`+205` CU for the 7th account borrow and aliasing check). On `chain`, `matrix.rs` used `SOURCE_ACCOUNT` (`4,171` caller CU) whereas `aspis-stark-client` used `SOURCE_INLINE` (`3,969` caller CU, `-202` CU).
+- Caller CU deltas: `PIN-CANDIDATE.md` section 4.2 measured the four templates with unbounded `SOURCE_INLINE` (`3,864–3,902` caller CU). On devnet, `SOURCE_BOUND_INLINE` uses `10,969–11,007` caller CU (`~+7,100` CU for `check_trailing_bound_bytes32` limb decoding and the 6th recipient account) and `SOURCE_BOUND_ACCOUNT` uses `11,174–11,212` caller CU (`+205` CU for the 7th account borrow and aliasing check). On `chain`, `matrix.rs` used `SOURCE_ACCOUNT` (`4,171` caller CU) whereas `solmath-stark-client` used `SOURCE_INLINE` (`3,969` caller CU, `-202` CU).
 
 ### On-chain refusals (post-upgrade, ELF `2d070bf8...` + caller `e82b98ce...`)
 
@@ -168,7 +168,7 @@ Six refusal cases were executed on chain with preflight skipped so the upgraded 
 | Tampered bound (`claim` proof for authority verified with other recipient's public input) | `CALLER CHECK -> VERIFY` | `Semantic` | `0x201` | 234,436 | `jBo9Jkr4B4YcBmoiGAwVse3fhVsYwBPWr9fuZs4Xm2cCGvHNkjJ6HVyJ2oTLhb4qCuV4DcMna17gbstc2KohDdH` (539744783) | Record unchanged | Reused `claim` proof staging (closed in `32YMUZpk...`) |
 | `fits128` registration test (`small` fixture from `fits128-vectors.tsv`, `326` B, ID `05356fbe...`) | `REGISTER_AIR` | `Security` | `0x118` | 98,791 | `PBYQxZCdDSqv2c3g7331qWzN3yqHJFSSbZoCpBh8zCmx1HRXyQmN2P6coY4oEKBPVWaKdCNzfNz4dWhATH93dKK` (539745299) | No AIR | `51eo3yupfDYp1jXnfwWiPdWeUCA7aR5cw6fr1YMV7GB2oCySRuocCiLAiKNvCejqhihcNg5XUoT6qZx1Lyw6FddN` (539745318, 1,169,050) |
 
-Note on error codes (`crates/aspis-stark-air/src/air.rs`, `ERR_REGISTER_BASE = 0x100` in `programs/aspis-stark-verifier/src/layout.rs:114` mapped via `ERR_REGISTER_BASE + e as u32` in `programs/aspis-stark-verifier/src/lib.rs:247`): `Error::PublicTypes` is variant 8 (`0x108`), `Error::Security` is variant 24 (`0x118`), and `Error::ScopeDomains` is variant 39 (`0x127`). For the B3 refusal (`fib_air(10, 13, 21, true)` plus `520` trailing `PUB_EXT` entries, `523` publics, `10,412` B public-input buffer, `847` B description), all checks in `validate` (`n_pub = 523 <= 4,096`, `PUB_EXT` ordered last, ceiling, and S12) pass, so the transaction reached and was refused by the `public_buffer_len(&air) > MAX_PUBLIC_INPUT_BYTES` (`10,239` B) cap in `crates/aspis-stark-air/src/register.rs:29` before `scope`/`config_ok128`.
+Note on error codes (`crates/solmath-stark-air/src/air.rs`, `ERR_REGISTER_BASE = 0x100` in `programs/solmath-stark-verifier/src/layout.rs:114` mapped via `ERR_REGISTER_BASE + e as u32` in `programs/solmath-stark-verifier/src/lib.rs:247`): `Error::PublicTypes` is variant 8 (`0x108`), `Error::Security` is variant 24 (`0x118`), and `Error::ScopeDomains` is variant 39 (`0x127`). For the B3 refusal (`fib_air(10, 13, 21, true)` plus `520` trailing `PUB_EXT` entries, `523` publics, `10,412` B public-input buffer, `847` B description), all checks in `validate` (`n_pub = 523 <= 4,096`, `PUB_EXT` ordered last, ceiling, and S12) pass, so the transaction reached and was refused by the `public_buffer_len(&air) > MAX_PUBLIC_INPUT_BYTES` (`10,239` B) cap in `crates/solmath-stark-air/src/register.rs:29` before `scope`/`config_ok128`.
 
 ### Authority balance summary (pin2 upgrade)
 
@@ -181,11 +181,11 @@ Note on error codes (`crates/aspis-stark-air/src/air.rs`, `ERR_REGISTER_BASE = 0
 
 ## End-to-end client verification on devnet (historical, ELF `a17cab7e...`)
 
-Run with `aspis-stark-client` using default options (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, pre-send simulation on for honest flows, proof-account hash check on, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
+Run with `solmath-stark-client` using default options (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, pre-send simulation on for honest flows, proof-account hash check on, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
 
 ### Payment V2 with author-declared mask layout (`FLAG_DECLARED = 32`)
 
-The payment AIR with its declared mask coefficient positions `[(4, 2, 8), (60, 2, 2)]` and 12-word inactive boundary dictionary (`9,067` bytes, static `VERIFY` ceiling `1,306,362` CU) was registered once (`23,841,925` lamports AIR rent, description staging closed in `QwxqQVDM56oqFeA6WcF1SkU5gpbtYu8nrRRhFwZBqZ3dzyFu1fxpxTz3hUmNUqJqHnbCqmv7PeaFngi8NdFxjwd` at slot 539589972), then verified end to end through `aspis-stark-example-caller` on one masked transfer proof and one masked withdrawal proof (each 1,216-byte public input staged automatically in a temporary `aspis-upload` account and closed after verification, 4 setup/teardown txs):
+The payment AIR with its declared mask coefficient positions `[(4, 2, 8), (60, 2, 2)]` and 12-word inactive boundary dictionary (`9,067` bytes, static `VERIFY` ceiling `1,306,362` CU) was registered once (`23,841,925` lamports AIR rent, description staging closed in `QwxqQVDM56oqFeA6WcF1SkU5gpbtYu8nrRRhFwZBqZ3dzyFu1fxpxTz3hUmNUqJqHnbCqmv7PeaFngi8NdFxjwd` at slot 539589972), then verified end to end through `solmath-stark-example-caller` on one masked transfer proof and one masked withdrawal proof (each 1,216-byte public input staged automatically in a temporary `aspis-upload` account and closed after verification, 4 setup/teardown txs):
 
 | Circuit | `(n, b, q)` | Desc (B) | AIR ID (SHA-256) | AIR account | Register CU (`REGISTER_AIR` sig, slot) | Proof (B) | Devnet verify CU | CU limit | Verify tx (B) | Verify signature (slot) | Close signature (slot) | Proof rent refunded |
 |---|---|---:|---|---|---|---:|---:|---:|---:|---|---|---:|
@@ -194,7 +194,7 @@ The payment AIR with its declared mask coefficient positions `[(4, 2, 8), (60, 2
 
 ### Regression: all 11 pre-upgrade registered circuits re-verified unchanged
 
-All six pre-upgrade headline AIR accounts (three v1 accounts from initial deployment and three v2 accounts from the v2 upgrade) and all five active-row AIR accounts from the previous upgrade remained intact (`register_air` sent 0 transactions) and verified fresh proofs unchanged through `aspis-stark-example-caller` on ELF `a17cab7e...`:
+All six pre-upgrade headline AIR accounts (three v1 accounts from initial deployment and three v2 accounts from the v2 upgrade) and all five active-row AIR accounts from the previous upgrade remained intact (`register_air` sent 0 transactions) and verified fresh proofs unchanged through `solmath-stark-example-caller` on ELF `a17cab7e...`:
 
 | Circuit | `(n, b, q)` | Desc (B) | AIR ID (SHA-256) | AIR account | Register txs | Proof (B) | Devnet verify CU | CU limit | Verify tx (B) | Verify signature (slot) | Close signature (slot) | Proof rent refunded |
 |---|---|---:|---|---|---:|---:|---:|---:|---:|---|---|---:|
@@ -225,11 +225,11 @@ Six refusal cases were executed on chain with preflight skipped so the upgraded 
 
 ## End-to-end client verification on devnet (historical, ELF `65ee3d8c...`)
 
-Run with `aspis-stark-client` using default options (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, pre-send simulation on for honest flows, proof-account hash check on, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
+Run with `solmath-stark-client` using default options (SIMD-0385 Transaction V1, 960-byte staging chunks, concurrency 8, pre-send simulation on for honest flows, proof-account hash check on, 0 priority fee). All proof, description, and public-input staging accounts were closed and refunded in full after each flow.
 
 ### Pre-upgrade registered circuits re-verified unchanged
 
-All six AIR accounts registered prior to the upgrade (three v1 accounts from initial deployment and three v2 accounts from the previous upgrade) remained intact (`register_air` sent 0 transactions) and verified fresh proofs unchanged through `aspis-stark-example-caller` on the upgraded verifier, confirming full backward compatibility of pre-upgrade registered descriptions:
+All six AIR accounts registered prior to the upgrade (three v1 accounts from initial deployment and three v2 accounts from the previous upgrade) remained intact (`register_air` sent 0 transactions) and verified fresh proofs unchanged through `solmath-stark-example-caller` on the upgraded verifier, confirming full backward compatibility of pre-upgrade registered descriptions:
 
 | Circuit | `(n, b, q)` | Desc (B) | AIR ID (SHA-256) | AIR account | Register txs | Proof (B) | Devnet verify CU | CU limit | Verify tx (B) | Verify signature (slot) | Close signature (slot) | Proof rent refunded |
 |---|---|---:|---|---|---:|---:|---:|---:|---:|---|---|---:|
@@ -244,7 +244,7 @@ Original pre-upgrade registration signatures for the six accounts above: Fibonac
 
 ### Active-row interval and run-layout circuits (newly registered and verified)
 
-Five active-row masked circuits — the `allowlist` and `claim` templates at the new active-interval default, two circuits crossing old `N/2` thresholds (129 logical rows in `N=256`, 900 logical rows in `N=1,024`), and one two-run `FLAG_ACTIVE_RUNS` layout (`[0, 512) ∪ [528, 936)` in `N=1,024`) — were registered and verified end to end through `aspis-stark-example-caller`:
+Five active-row masked circuits — the `allowlist` and `claim` templates at the new active-interval default, two circuits crossing old `N/2` thresholds (129 logical rows in `N=256`, 900 logical rows in `N=1,024`), and one two-run `FLAG_ACTIVE_RUNS` layout (`[0, 512) ∪ [528, 936)` in `N=1,024`) — were registered and verified end to end through `solmath-stark-example-caller`:
 
 | Circuit | Layout (`N`, active, flags) | `(n, b, q, d)` | Desc (B) | AIR ID (SHA-256) | AIR account | Register CU | `REGISTER_AIR` signature (slot) |
 |---|---|---|---:|---|---|---:|---|
@@ -264,13 +264,13 @@ Verification transactions for the five active-row circuits above:
 | Fibonacci (900 logical rows, `N=1,024`) | 48,184 | 52 (51) | 576,588 | 644,246 | 372 | `4PvXH3A5bhhjM6jQ1JZo2rzA3PBFxkyjrF9tcyA4oPAyL3BiRADDi6DUN69denh1UcMtFBvvf1qRzi9uC9a7vEwn` (539573173) | `44E65tUTNmgop5LnsccUQQR2jW6kn4PCZ3BWNfudtFBxocQURGHQmvSi9BheELcSgjuoxTMy2gdbZRxV8J7x6U7h` (539573183) | 124,403,400 |
 | Fibonacci 512 (run layout, `N=1,024`) | 48,184 | 52 (51) | 577,476 | 647,628 | 372 | `5t9jrrPqwNzMJTjnpaRvADPVaod4KXT1J8xSmMhuT741SRBtpUSHe42CxGpu1oFvPT2fZqSo6n4F8xobbVJAUSvV` (539573276) | `3wVieSwE1QZzdxjdcCPgQgEnartd7EZo4V9gTcehPSrFFu2kAqVwSFr3sNfGYcXoJSb1gawgPXaZz6wGKWW5NqsD` (539573284) | 124,403,400 |
 
-### End-to-end JS SDK (`@aspis/stark`) verification on devnet
+### End-to-end JS SDK (`@solmath/stark`) verification on devnet
 
 A masked `allowlist` (`depth=20`, active-row interval `A=922`, `N=1,024`, AIR ID `3ba9a79ed78ec216c41424852e7ecc651fe20c35fc36c73d9f23c132f20bd1f8`) proof was generated in WebAssembly and verified end to end via `proveAndVerify` against live devnet (`wallet-batch` signing, concurrency 8):
 
 | Flow | Proof (B) | Devnet verify CU | Return data | Verify signature (slot) | Close signature (slot) | Proof rent refunded |
 |---|---:|---:|---|---|---|---:|
-| `@aspis/stark` `proveAndVerify` (`allowlist` default) | 61,484 | 923,629 | `ASTKRES1` (verdict `1`) | `44kcN1ynDkkxLjLQU7bXoFipvQjMpwNr5muYV9qmTbyyeFxMFmu5zHp8eBKda3vSL17yhrrPmP6Za97mWXaeVstZ` (539573811) | `5Qvfv79RSRc3oPqcaT5w2GjAaXiEknrE1KANVeGS3WkZLiT8eV42k3A7XwYgzYDuznUWx1joAoSf98RcitsdCZTt` (539573816) | 158,650,900 |
+| `@solmath/stark` `proveAndVerify` (`allowlist` default) | 61,484 | 923,629 | `ASTKRES1` (verdict `1`) | `44kcN1ynDkkxLjLQU7bXoFipvQjMpwNr5muYV9qmTbyyeFxMFmu5zHp8eBKda3vSL17yhrrPmP6Za97mWXaeVstZ` (539573811) | `5Qvfv79RSRc3oPqcaT5w2GjAaXiEknrE1KANVeGS3WkZLiT8eV42k3A7XwYgzYDuznUWx1joAoSf98RcitsdCZTt` (539573816) | 158,650,900 |
 
 ### On-chain refusals
 

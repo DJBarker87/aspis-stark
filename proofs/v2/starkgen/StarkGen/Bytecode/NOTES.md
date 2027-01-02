@@ -37,7 +37,7 @@ semantic recordings and copy trials.
 
 ## Decoded registration and version 2
 
-The integrated reference is `aspis-stark-air` at `9f251841626`, AIR-FORMAT sections
+The integrated reference is `solmath-stark-air` at `9f251841626`, AIR-FORMAT sections
 3.1, 5, 6 and appendix A. `Registered` in `Registered.lean` conjoins
 `validOk`, `scopeOk` (S1–S7) and `(configOf d).withM31.ok128`.
 `Scope` in `Checks.lean` adds S8–S11. Rust checks S11 in `validate` and
@@ -130,8 +130,8 @@ of `IOP.ScopedTests`. Only the nonempty branch constructs
 
 `Fibonacci.lean` defines the decoded five-lane program `vector n b q`.
 Each theorem below concludes `Registered (vector n b q) ∧ Scope (vector n b q)`.
-The first two fixtures are under `aspis-stark/tests/vectors` and the third
-under `aspis-stark-prover/tests/vectors` at the AIR revision above.
+The first two fixtures are under `solmath-stark/tests/vectors` and the third
+under `solmath-stark-prover/tests/vectors` at the AIR revision above.
 
 | Fixture | n, b, q | Theorem in `Bytecode.Fibonacci` |
 |---|---|---|
@@ -295,7 +295,7 @@ of `tape reg a` fixes how those inputs determine observations and writes.
 
 * `PrefixOrder.coefficient_permutation`
   proves bijectivity of the base-four reordering used by
-  `aspis-stark-prover/src/poly.rs::row_of`. Write N = 2ⁿ and dR for the
+  `solmath-stark-prover/src/poly.rs::row_of`. Write N = 2ⁿ and dR for the
   round degree. `PrefixWrites.reserved` gives space for the last three
   columns U,V,D and puts D last. `position` places coefficient j of
   round i at N − n(dR+1) + i(dR+1) + j. `mask_write` puts the constant
@@ -328,8 +328,8 @@ of `tape reg a` fixes how those inputs determine observations and writes.
   `Scope d` at the unique LogUp site. `checked_masking` constructs the plan internally.
   It asks for pole avoidance only when a table is present.
 
-In `aspis-stark-prover/src/air.rs::RowMachine::run` the slope of
-`aspis-stark-air/src/logup.rs::logup` in h is act · DP² · DC².
+In `solmath-stark-prover/src/air.rs::RowMachine::run` the slope of
+`solmath-stark-air/src/logup.rs::logup` in h is act · DP² · DC².
 DP and DC multiply χ − vᵢ over the producer and consumer slots.
 `PrefixSolve.slope` proves that the slope vanishes exactly when act = 0
 or χ equals a slot fingerprint. The Rust solver returns zero in that
@@ -350,7 +350,7 @@ replace the first. The column comparison in S9 rules out this alias.
 
 ### Guard probability
 
-`aspis-stark-prover/src/prove.rs::prove_inner` calls
+`solmath-stark-prover/src/prove.rs::prove_inner` calls
 `prefix.rs::Mask::guard` after sampling queries. It takes the last two
 C2 multipliers starting at base_cols + c2_ext_cols − 2, checks the
 determinant and calls `ranks`. `PrefixColumns.columnGuard` tests that

@@ -68,7 +68,7 @@ For the six zero bytes as opening domain and variant zero,
 `Clock.Framing.overlap` proves byte equality between opening
 initialisation on 160·256^26 and row-zero absorption on zero with tag
 zero and empty payload. The words differ. The Rust field length and
-variant rules are in `aspis-stark-air/src/validate.rs`,
+variant rules are in `solmath-stark-air/src/validate.rs`,
 `format.rs` and `interface.rs`. [conflict](SeededFraming.lean) places
 both words on an injective label vector for the earlier ten-variable
 dispatcher. If both calls are enabled there, the universal separation
@@ -136,7 +136,7 @@ branch. The statistical theorem uses successful independent draws.
 
 The source references are `aspis-stark-main` at
 `a820e9524732505d35fc0cbb616f0680101ef48a` and the separate
-`aspis-stark-retry` helper in `aspis-stark-prover/src/air.rs` at
+`aspis-stark-retry` helper in `solmath-stark-prover/src/air.rs` at
 `051247f81d9ad2af45c1200eb1f5ed9aafe792da`.
 Applying the model comparison to Rust requires a refinement from
 successful validation and allocation, consistent description and

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Reproducible Charon 0.1.315 + Aeneas 0d21a9ec strict extraction recipe for
-# all three aspis-stark crates (zero overlays, zero sorries, -abort-on-error):
-#   - stark       -> AspisStark           (crates/aspis-stark verifier core + ok128)
-#   - air         -> AspisStarkAir        (crates/aspis-stark-air default features)
-#   - air_builder -> AspisStarkAirBuilder (crates/aspis-stark-air --features builder: builder::decode)
-#   - prover      -> AspisStarkProver     (crates/aspis-stark-prover --features serial: proving core + aux)
+# all three solmath-stark crates (zero overlays, zero sorries, -abort-on-error):
+#   - stark       -> SolmathStark           (crates/solmath-stark verifier core + ok128)
+#   - air         -> SolmathStarkAir        (crates/solmath-stark-air default features)
+#   - air_builder -> SolmathStarkAirBuilder (crates/solmath-stark-air --features builder: builder::decode)
+#   - prover      -> SolmathStarkProver     (crates/solmath-stark-prover --features serial: proving core + aux)
 #
 # Requires: ASPIS_TOOLS_BIN (verified against proofs/v2/extract/tools.sha256).
 # Usage: bash emit_all_crates.sh <repo_root> <work_dir> [stark air air_builder prover]
@@ -47,70 +47,70 @@ for target in "$@"; do
     cd "$REPO"
     case "$target" in
         stark)
-            NS=AspisStark
+            NS=SolmathStark
             export CARGO_TARGET_DIR="$WORK/target-charon-stark"
             scope "$OUT" charon "$ASPIS_TOOLS_BIN/charon" cargo \
                 --preset aeneas --mir built --sysroot default \
                 --include core::option::Option --include core::result::Result \
-                --start-from "aspis_stark::verify::verify_flat" \
-                --start-from "aspis_stark::ok128::ok128_ok" \
-                --start-from "aspis_stark::ok128::derive" \
-                --start-from "aspis_stark::ok128::atom_numerator_ok" \
-                --start-from "aspis_stark::ok128::bits" \
-                --start-from "aspis_stark::config::ConfigMeta::encode_into" \
-                --start-from "aspis_stark::config::config_meta_ok128" \
-                --start-from "aspis_stark::masking::AirWeights" \
-                --start-from "aspis_stark::masking::below" \
-                --start-from "aspis_stark::evaluator::NoZk" \
+                --start-from "solmath_stark::verify::verify_flat" \
+                --start-from "solmath_stark::ok128::ok128_ok" \
+                --start-from "solmath_stark::ok128::derive" \
+                --start-from "solmath_stark::ok128::atom_numerator_ok" \
+                --start-from "solmath_stark::ok128::bits" \
+                --start-from "solmath_stark::config::ConfigMeta::encode_into" \
+                --start-from "solmath_stark::config::config_meta_ok128" \
+                --start-from "solmath_stark::masking::AirWeights" \
+                --start-from "solmath_stark::masking::below" \
+                --start-from "solmath_stark::evaluator::NoZk" \
                 --dest-file "$OUT/out.llbc" \
                 -- --manifest-path aspis-stark-workspace/Cargo.toml \
-                -p aspis-stark --lib --offline --locked --jobs 2
+                -p solmath-stark --lib --offline --locked --jobs 2
             ;;
         air)
-            NS=AspisStarkAir
+            NS=SolmathStarkAir
             export CARGO_TARGET_DIR="$WORK/target-charon-air"
             scope "$OUT" charon "$ASPIS_TOOLS_BIN/charon" cargo \
                 --preset aeneas --mir built --sysroot default \
                 --include core::option::Option --include core::result::Result \
-                --exclude "aspis_stark_air::validate::{core::fmt::Debug<aspis_stark_air::validate::Located>}" \
-                --exclude "aspis_stark_air::interface::evaluate_pieces" \
+                --exclude "solmath_stark_air::validate::{core::fmt::Debug<solmath_stark_air::validate::Located>}" \
+                --exclude "solmath_stark_air::interface::evaluate_pieces" \
                 --dest-file "$OUT/out.llbc" \
                 -- --manifest-path aspis-stark-workspace/Cargo.toml \
-                -p aspis-stark-air --lib --offline --locked --jobs 2
+                -p solmath-stark-air --lib --offline --locked --jobs 2
             ;;
         air_builder)
-            NS=AspisStarkAirBuilder
+            NS=SolmathStarkAirBuilder
             export CARGO_TARGET_DIR="$WORK/target-charon-air-builder"
             scope "$OUT" charon "$ASPIS_TOOLS_BIN/charon" cargo \
                 --preset aeneas --mir built --sysroot default \
                 --include core::option::Option --include core::result::Result \
-                --start-from "aspis_stark_air::builder::decode" \
+                --start-from "solmath_stark_air::builder::decode" \
                 --dest-file "$OUT/out.llbc" \
                 -- --manifest-path aspis-stark-workspace/Cargo.toml \
-                -p aspis-stark-air --features builder --lib --offline --locked --jobs 2
+                -p solmath-stark-air --features builder --lib --offline --locked --jobs 2
             ;;
         prover)
-            NS=AspisStarkProver
+            NS=SolmathStarkProver
             export CARGO_TARGET_DIR="$WORK/target-charon-prover"
             scope "$OUT" charon "$ASPIS_TOOLS_BIN/charon" cargo \
                 --preset aeneas --mir built --sysroot default \
                 --include core::option::Option --include core::result::Result \
-                --start-from "aspis_stark_prover::air::prove_air_seeded" \
-                --start-from "aspis_stark_prover::air::prove_air_config_seeded" \
-                --start-from "aspis_stark_prover::air::try_prove_air_fresh_typed" \
-                --start-from "aspis_stark_prover::air::check_rows" \
-                --start-from "aspis_stark_prover::air::build_helpers" \
-                --start-from "aspis_stark_prover::air::try_build_helpers" \
-                --start-from "aspis_stark_prover::prove::prove_typed" \
-                --start-from "aspis_stark_prover::prove::prove_retrying" \
-                --start-from "aspis_stark_prover::portable::par_ranges_seq" \
-                --start-from "aspis_stark_prover::trace::TraceFile::decode" \
-                --start-from "aspis_stark_prover::poseidon24::Params::plonky3" \
-                --start-from "aspis_stark_prover::poseidon24::permute_block" \
-                --start-from "aspis_stark_prover::hash::Sha256" \
+                --start-from "solmath_stark_prover::air::prove_air_seeded" \
+                --start-from "solmath_stark_prover::air::prove_air_config_seeded" \
+                --start-from "solmath_stark_prover::air::try_prove_air_fresh_typed" \
+                --start-from "solmath_stark_prover::air::check_rows" \
+                --start-from "solmath_stark_prover::air::build_helpers" \
+                --start-from "solmath_stark_prover::air::try_build_helpers" \
+                --start-from "solmath_stark_prover::prove::prove_typed" \
+                --start-from "solmath_stark_prover::prove::prove_retrying" \
+                --start-from "solmath_stark_prover::portable::par_ranges_seq" \
+                --start-from "solmath_stark_prover::trace::TraceFile::decode" \
+                --start-from "solmath_stark_prover::poseidon24::Params::plonky3" \
+                --start-from "solmath_stark_prover::poseidon24::permute_block" \
+                --start-from "solmath_stark_prover::hash::Sha256" \
                 --dest-file "$OUT/out.llbc" \
                 -- --manifest-path aspis-stark-workspace/Cargo.toml \
-                -p aspis-stark-prover --features serial --lib --offline --locked --jobs 2
+                -p solmath-stark-prover --features serial --lib --offline --locked --jobs 2
             ;;
         *)
             echo "unknown target: $target" >&2

@@ -1,6 +1,6 @@
-# aspis-stark
+# solmath-stark
 
-aspis-stark is a general STARK verifier for Solana. The program registers any circuit as on-chain data and verifies proofs natively in a single transaction, including the Aspis private payment at 988,845 CU on devnet. STARK proofs on Solana are normally wrapped in an outer proof or split across transactions to stay under the 1,400,000 CU limit. Because the on-chain Circle STARK verifier computes only hashes, verification needs no wrapping proof, no trusted setup, and no elliptic-curve assumption for a quantum computer to break. On-chain registration enforces a 128-bit security level, proved in Lean 4 for every accepted circuit.
+solmath-stark is a general STARK verifier for Solana. The program registers any circuit as on-chain data and verifies proofs natively in a single transaction, including the Aspis private payment at 988,845 CU on devnet. STARK proofs on Solana are normally wrapped in an outer proof or split across transactions to stay under the 1,400,000 CU limit. Because the on-chain Circle STARK verifier computes only hashes, verification needs no wrapping proof, no trusted setup, and no elliptic-curve assumption for a quantum computer to break. On-chain registration enforces a 128-bit security level, proved in Lean 4 for every accepted circuit.
 
 | Circuit | Rows | Verify (on devnet) | Full tx (on devnet) | Proof |
 |---|---:|---:|---:|---:|
@@ -21,7 +21,7 @@ The deployed 924,288-byte program verified all eight circuits on Solana devnet, 
 You describe a circuit in Rust, register the compiled circuit on-chain once, and any Solana program can then verify proofs for your circuit.
 
 ```rust
-use aspis_stark_circuit::*;
+use solmath_stark_circuit::*;
 
 let mut c = Circuit::new(rows(256));
 let (a, b) = (c.column("a"), c.column("b"));
@@ -37,13 +37,13 @@ c.on_last_row(b.eq(out));
 The compiler picks the cheapest parameters that clear 128 bits, lays out the columns, and prints compute units, proof size, upload count, and single-transaction fit before you prove. When a witness is wrong, the local checker reports the constraint name, the failing row, and the cell values. Pass `active_rows(r)` and `c.masked(true)` to mask the witness, gating active rows in an interval and filling the remaining cells with fresh randomness.
 
 ```
-cd crates/aspis-stark-circuit
+cd crates/solmath-stark-circuit
 cargo run --release --example circuit_demo -- fibonacci
 ```
 
 ## Use a ready-made circuit
 
-Four ready-made circuits in `crates/aspis-stark-gadgets` need no constraint writing. Pass a config struct to get a compiled circuit, prover, local verifier, and cost report; each masks the witness and binds an optional recipient payload by default.
+Four ready-made circuits in `crates/solmath-stark-gadgets` need no constraint writing. Pass a config struct to get a compiled circuit, prover, local verifier, and cost report; each masks the witness and binds an optional recipient payload by default.
 
 | Circuit | Proves |
 |---|---|
@@ -53,7 +53,7 @@ Four ready-made circuits in `crates/aspis-stark-gadgets` need no constraint writ
 | `range_check` | A committed value lies within public bounds |
 
 ```rust
-use aspis_stark_gadgets::templates::{allowlist, encode_bytes32, AllowlistConfig, AllowlistPublic, AllowlistWitness};
+use solmath_stark_gadgets::templates::{allowlist, encode_bytes32, AllowlistConfig, AllowlistPublic, AllowlistWitness};
 
 let tpl = allowlist(AllowlistConfig::default())?;
 let public = AllowlistPublic { root, bound: encode_bytes32(&recipient).to_vec() };
@@ -63,17 +63,17 @@ assert!(tpl.verify(&public, &proof.bytes));
 
 ## Verify a proof from a program or a web page
 
-A Solana program verifies a proof in one cross-program call through `aspis-stark-cpi`. The helper invokes the verifier and authenticates the return data against the expected circuit identifier and public inputs.
+A Solana program verifies a proof in one cross-program call through `solmath-stark-cpi`. The helper invokes the verifier and authenticates the return data against the expected circuit identifier and public inputs.
 
 ```rust
-let public_hash = aspis_stark_cpi::invoke_verify(verifier, air, proof, &expected_air_id, &public_inputs)?;
+let public_hash = solmath_stark_cpi::invoke_verify(verifier, air, proof, &expected_air_id, &public_inputs)?;
 ```
 
-In browsers and Node, `@aspis/stark` proves in WebAssembly, uploads chunks in parallel, verifies on-chain, and refunds staging rent after one wallet approval ([`js/aspis-stark/README.md`](js/aspis-stark/README.md)).
+In browsers and Node, `@solmath/stark` proves in WebAssembly, uploads chunks in parallel, verifies on-chain, and refunds staging rent after one wallet approval ([`js/solmath-stark/README.md`](js/solmath-stark/README.md)).
 
 ```ts
-const aspis = createAspisStark({ rpc, cluster: "devnet" });
-const result = await aspis.proveAndVerify({ circuit, inputs: trace, publicInputs, signer });
+const stark = createSolmathStark({ rpc, cluster: "devnet" });
+const result = await stark.proveAndVerify({ circuit, inputs: trace, publicInputs, signer });
 ```
 
 ## Security
@@ -84,32 +84,32 @@ In [`Headline.lean`](proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/Headline.l
 
 The Reed-Solomon proximity theorem is proved from [ArkLib](https://github.com/Verified-zkEVM/ArkLib)'s Lean formalisation of Theorem 4.6 of Ben-Sasson, Carmon, Haböck, Kopparty and Saraf (2025). Separate Lean theorems cover witness hiding for built-in witness masking and equate the payment circuit's declared mask weights to the Aspis payment mask.
 
-Charon and Aeneas translate the verifier (`aspis-stark`, 405 definitions), the circuit crate (`aspis-stark-air`, 797 default and 159 builder definitions), and the prover (`aspis-stark-prover`, 819 definitions) into 2,180 Lean definitions with nothing failing or opaque. The header decoder is already proved against the wire model, and full translation lets the Rust code itself be connected to the model next.
+Charon and Aeneas translate the verifier (`solmath-stark`, 405 definitions), the circuit crate (`solmath-stark-air`, 797 default and 159 builder definitions), and the prover (`solmath-stark-prover`, 819 definitions) into 2,180 Lean definitions with nothing failing or opaque. The header decoder is already proved against the wire model, and full translation lets the Rust code itself be connected to the model next.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `crates/aspis-stark` | Circle STARK verifier core over Mersenne-31 (`no_std`, no unsafe code). |
-| `crates/aspis-stark-air` | Circuit format, validator, registration checks, interpreter, and [`AIR-FORMAT.md`](crates/aspis-stark-air/AIR-FORMAT.md). |
-| `crates/aspis-stark-circuit` | Rust circuit builder, compiler, witness checker, and cost report. |
-| `crates/aspis-stark-gadgets` | Circuit gadgets and the four ready-made circuits. |
-| `crates/aspis-stark-prover` | Prover library and CLI for any registered circuit. |
-| `crates/aspis-stark-explain` | Stage-by-stage diagnostics for rejected proofs and refused circuits. |
-| `crates/aspis-stark-p3` | Adapter for small Plonky3 `Air` definitions over Mersenne-31. |
-| `crates/aspis-stark-client`, `crates/aspis-stark-cpi` | Rust client, CLI, and cross-program invocation helper. |
-| `crates/aspis-stark-wasm`, `js/aspis-stark` | WebAssembly prover and `@aspis/stark` TypeScript package. |
+| `crates/solmath-stark` | Circle STARK verifier core over Mersenne-31 (`no_std`, no unsafe code). |
+| `crates/solmath-stark-air` | Circuit format, validator, registration checks, interpreter, and [`AIR-FORMAT.md`](crates/solmath-stark-air/AIR-FORMAT.md). |
+| `crates/solmath-stark-circuit` | Rust circuit builder, compiler, witness checker, and cost report. |
+| `crates/solmath-stark-gadgets` | Circuit gadgets and the four ready-made circuits. |
+| `crates/solmath-stark-prover` | Prover library and CLI for any registered circuit. |
+| `crates/solmath-stark-explain` | Stage-by-stage diagnostics for rejected proofs and refused circuits. |
+| `crates/solmath-stark-p3` | Adapter for small Plonky3 `Air` definitions over Mersenne-31. |
+| `crates/solmath-stark-client`, `crates/solmath-stark-cpi` | Rust client, CLI, and cross-program invocation helper. |
+| `crates/solmath-stark-wasm`, `js/solmath-stark` | WebAssembly prover and `@solmath/stark` TypeScript package. |
 | `programs/` | On-chain verifier, example caller, and proof staging programs. |
 | `proofs/v2/starkgen` | Lean 4 proofs ([`Headline.lean`](proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/Headline.lean)) and Charon/Aeneas translation scripts. |
 
 ## Tests
 
 ```
-cargo test --workspace --release --exclude aspis-stark-client
-cargo test -p aspis-stark-air --features builder --release
+cargo test --workspace --release --exclude solmath-stark-client
+cargo test -p solmath-stark-air --features builder --release
 ```
 
-For client tests, build on Linux with `programs/aspis-stark-verifier/build-sbf.sh` (Solana platform-tools v1.57), set `STARK_ELF_DIR`, and run `cargo test -p aspis-stark-client --release`. Replay the Lean 4 proofs with `proofs/v2/starkgen/check.sh`.
+For client tests, build on Linux with `programs/solmath-stark-verifier/build-sbf.sh` (Solana platform-tools v1.57), set `STARK_ELF_DIR`, and run `cargo test -p solmath-stark-client --release`. Replay the Lean 4 proofs with `proofs/v2/starkgen/check.sh`.
 
 ## Licence
 

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>solmath-stark — Browser STARK Prover &amp; Solana Verifier</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>solmath-stark</h1>
+        <p class="subtitle">Prove Circle STARKs in WebAssembly and verify on Solana in one click.</p>
+      </div>
+      <div>
+        <span id="wasm-badge" class="badge">WASM: loading…</span>
+        <span id="coi-badge" class="badge">single-threaded</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1. Circuit &amp; Public Inputs</h2>
+      <div class="grid">
+        <div>
+          <label for="circuit-kind">Circuit (log_rows=10, blowup=13, 21 queries)</label>
+          <select id="circuit-kind">
+            <option value="fib">Fibonacci sequence (1,024 rows)</option>
+            <option value="chain">Poseidon2-24 hash chain (1,024 rows)</option>
+          </select>
+        </div>
+        <div id="fib-a0-wrap">
+          <label for="fib-a0">a₀ (M31 &lt; 2³¹ − 1)</label>
+          <input id="fib-a0" type="number" min="0" max="2147483646" value="2" />
+        </div>
+        <div id="fib-b0-wrap">
+          <label for="fib-b0">b₀ (M31 &lt; 2³¹ − 1)</label>
+          <input id="fib-b0" type="number" min="0" max="2147483646" value="3" />
+        </div>
+        <div id="chain-seed-wrap" class="hidden">
+          <label for="chain-seed">Initial lane base (lane[i] = base + 17·i)</label>
+          <input id="chain-seed" type="number" min="0" max="2147480000" value="1000" />
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Cluster &amp; Wallet</h2>
+      <div class="grid" style="margin-bottom: 0.85rem;">
+        <div>
+          <label for="cluster">Cluster</label>
+          <select id="cluster">
+            <option value="devnet">Solana Devnet</option>
+            <option value="localnet">Local Validator</option>
+          </select>
+        </div>
+        <div>
+          <label for="rpc-url">RPC Endpoint</label>
+          <input id="rpc-url" type="text" value="https://api.devnet.solana.com" />
+        </div>
+        <div>
+          <label for="signing-mode">Wallet Approval Mode</label>
+          <select id="signing-mode">
+            <option value="session">Ephemeral session key (1 approval on every wallet)</option>
+            <option value="wallet-batch">Direct wallet batch (requires batch-sign support)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button id="connect-wallet-btn" type="button">Connect Browser Wallet</button>
+        <button id="ephemeral-wallet-btn" type="button">Use Ephemeral Test Keypair</button>
+        <span id="wallet-status" class="badge">Not connected</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Cost &amp; Timing Estimate</h2>
+      <div id="estimate-grid" class="stats">
+        <div class="stat"><div class="stat-label">Proof size</div><div class="stat-value" id="est-proof">—</div></div>
+        <div class="stat"><div class="stat-label">Transactions</div><div class="stat-value" id="est-txs">—</div></div>
+        <div class="stat"><div class="stat-label">Verify CU ceiling</div><div class="stat-value" id="est-cu">—</div></div>
+        <div class="stat"><div class="stat-label">Refundable rent</div><div class="stat-value" id="est-rent">—</div></div>
+        <div class="stat"><div class="stat-label">Wallet prompts</div><div class="stat-value" id="est-prompts">—</div></div>
+        <div class="stat"><div class="stat-label">Expected time</div><div class="stat-value" id="est-time">—</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>4. Prove &amp; Verify</h2>
+      <div class="row">
+        <button id="run-btn" class="primary" type="button" disabled>Prove &amp; Verify on Solana</button>
+        <button id="prove-only-btn" type="button">Prove Locally Only (No SOL)</button>
+        <button id="resume-btn" type="button" class="hidden">Resume Saved Upload</button>
+        <button id="recover-btn" type="button" class="hidden">Recover Session Funds</button>
+      </div>
+      <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+      <div id="progress-label" style="font-size: 0.88rem; color: var(--muted); margin-bottom: 0.5rem;">Idle.</div>
+      <div id="log" class="log"></div>
+      <div id="error-box" class="error-box hidden"></div>
+    </section>
+
+    <section id="result-section" class="card hidden">
+      <h2>5. Verified Result</h2>
+      <div class="result-ok">
+        <div class="row" style="justify-content: space-between;">
+          <strong style="color: var(--ok);">VERIFIED ON SOLANA (ASTKRES1)</strong>
+          <span id="res-timing" class="badge ok"></span>
+        </div>
+        <dl class="kv" id="result-kv"></dl>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="./demo.js"></script>
+</body>
+</html>

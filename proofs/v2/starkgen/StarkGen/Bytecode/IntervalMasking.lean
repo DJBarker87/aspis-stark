@@ -2,7 +2,7 @@ import StarkGen.Bytecode.PrefixPlacement
 import StarkGen.Bytecode.PrefixFrequency
 import StarkGen.Bytecode.PrefixDraws
 
-/-! aspis-stark-prover/src/prefix.rs at 9f251841626.
+/-! solmath-stark-prover/src/prefix.rs at 9f251841626.
 `padding` excludes the active runs plus the successor reserve.
 `Mask::guard` tests the determinant and both column ranks in `ranks`.
 These statements use the mathematical ranks of those columns on a

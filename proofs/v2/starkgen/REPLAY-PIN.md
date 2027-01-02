@@ -27,18 +27,18 @@ systemd-run --user --scope -q \
   -R src -o lib/<target>.olean src/<target>.lean
 ```
 
-Workspace `src/` layout: `proofs/v2/lean436/` (excluding `Priv/`), `proofs/v2/lean436/Priv/P10/Secret.lean` at `src/P10/Secret.lean`, `proofs/v2/bchlink/vendor/{ArkLib,CompPoly}`, `proofs/v2/starkgen/StarkGen/`, and `proofs/v2/starkgen/translate/{AspisStarkAirHeader,AspisStarkOk128}`.
+Workspace `src/` layout: `proofs/v2/lean436/` (excluding `Priv/`), `proofs/v2/lean436/Priv/P10/Secret.lean` at `src/P10/Secret.lean`, `proofs/v2/bchlink/vendor/{ArkLib,CompPoly}`, `proofs/v2/starkgen/StarkGen/`, and `proofs/v2/starkgen/translate/{SolmathStarkAirHeader,SolmathStarkOk128}`.
 
 ## 3. Counts, Timings, and Memory
 
 | Scope | Modules | Exit 0 | Failed | Wall time (s) | Summed module wall (s) | Peak RSS (KiB) | Peak RSS module | Swaps |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
 | Complete `StarkGen` model closure (30 non-Translate roots) | 817 | 817 | 0 | — | 2,878.56 | 5,835,504 | `StarkGen/Bytecode/SeededClock.lean` | 0 |
-| Model closure + `AspisStarkAirHeader`, `AspisStarkOk128`, `HeaderRefinement` | 822 | 822 | 0 | — | 2,903.43 | 5,835,504 | `StarkGen/Bytecode/SeededClock.lean` | 0 |
+| Model closure + `SolmathStarkAirHeader`, `SolmathStarkOk128`, `HeaderRefinement` | 822 | 822 | 0 | — | 2,903.43 | 5,835,504 | `StarkGen/Bytecode/SeededClock.lean` | 0 |
 | Full directory closure (all 491 files under `proofs/v2/starkgen`) | 823 | 822 | 1 | 797.12 | 2,949.76 | 5,835,504 | `StarkGen/Bytecode/SeededClock.lean` | 0 |
 | One-file axioms check (`PinAxiomsAudit.lean`, 42 declarations) | 1 | 1 | 0 | 1.37 | 1.37 | 3,827,340 | `PinAxiomsAudit.lean` | 0 |
 
-Breakdown of the 822 passing modules: 485 `StarkGen` model modules, 150 `lean436` modules, 1 `lean436/Priv` module (`P10/Secret.lean`), 181 `bchlink/vendor` (`ArkLib` and `CompPoly`) modules, 4 Aeneas-translated slice modules (`AspisStarkAirHeader.{Types,Funs}`, `AspisStarkOk128.{Types,Funs}`), and 1 translation refinement module (`StarkGen/Translate/HeaderRefinement.lean`).
+Breakdown of the 822 passing modules: 485 `StarkGen` model modules, 150 `lean436` modules, 1 `lean436/Priv` module (`P10/Secret.lean`), 181 `bchlink/vendor` (`ArkLib` and `CompPoly`) modules, 4 Aeneas-translated slice modules (`SolmathStarkAirHeader.{Types,Funs}`, `SolmathStarkOk128.{Types,Funs}`), and 1 translation refinement module (`StarkGen/Translate/HeaderRefinement.lean`).
 
 Slowest passing modules: `StarkGen/Bytecode/SeededMiddle.lean` (`128.37 s`, `4,038,304 KiB`), `StarkGen/Bytecode/Differential.lean` (`112.49 s`, `3,133,656 KiB`), `StarkGen/FiatShamir/Discharge/FixtureRangeCheck.lean` (`103.41 s`, `3,519,112 KiB`), `StarkGen/FiatShamir/Discharge/FixtureClaim.lean` (`90.68 s`, `5,224,116 KiB`), and `StarkGen/Bytecode/PaymentRegistered.lean` (`72.32 s`, `5,110,584 KiB`).
 
@@ -94,17 +94,17 @@ hhi_ne : (top_limb.wrapping_shr (U32.wrapping_sub 64#u32 r) != 0#u64) = true
 Subsequent errors in the same file: unsolved goal at line 1225, deterministic heartbeat timeouts (`200000`) at lines 1601, 1729, 2263, and 2266, and `Unknown identifier 'wf_spec'` at line 2347.
 
 - **2027-01-02:** `StarkGen/Translate/Ok128Refinement.lean` was removed after the replay; the 822 replayed passing modules are unaffected because none imports it (leaving 822 of 822 modules passing).
-- **2027-01-02:** After regenerating the committed slices from the pinned source (`PIN-TRANSLATION.md`), the stale `AspisStarkOk128.{Types,Funs}` slice (2 unimported modules) and both obsolete overlays were removed, and `AspisStarkAirHeader.{Types,Funs}` were replaced with the pinned-source regeneration (`a214162e...`, `41638054...`). Focused compiles of `AspisStarkAirHeader.{Types,Funs}` (`0.93 s` / `1,473,012 KiB`, `1.39 s` / `1,496,524 KiB`) and unchanged `StarkGen/Translate/HeaderRefinement.lean` (`17.25 s` / `3,799,496 KiB`, `0` swaps, standard axioms only) all exited `0`. The active tree count is therefore **820 of 820** passing modules (817 model-closure + 2 `AspisStarkAirHeader` + 1 `HeaderRefinement`).
+- **2027-01-02:** After regenerating the committed slices from the pinned source (`PIN-TRANSLATION.md`), the stale `SolmathStarkOk128.{Types,Funs}` slice (2 unimported modules) and both obsolete overlays were removed, and `SolmathStarkAirHeader.{Types,Funs}` were replaced with the pinned-source regeneration (`a214162e...`, `41638054...`). Focused compiles of `SolmathStarkAirHeader.{Types,Funs}` (`0.93 s` / `1,473,012 KiB`, `1.39 s` / `1,496,524 KiB`) and unchanged `StarkGen/Translate/HeaderRefinement.lean` (`17.25 s` / `3,799,496 KiB`, `0` swaps, standard axioms only) all exited `0`. The active tree count is therefore **820 of 820** passing modules (817 model-closure + 2 `SolmathStarkAirHeader` + 1 `HeaderRefinement`).
 
 ## 4. Consistency and Executable Checks
 
-- `fits128-vectors.tsv`: byte-identical between `crates/aspis-stark-air/tests/data/fits128-vectors.tsv` and `proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/fits128-vectors.tsv` (SHA-256 `3ed44e5bc2c630d72884a0aa2228f7d05f018a476b4d5eb10a5caf69afe92e8a`).
-- `fits128_ref.py`: byte-identical between `crates/aspis-stark-air/tests/data/fits128_ref.py` and `proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/fits128_ref.py` (SHA-256 `bf7a0353322a304d987a69121ab681eaf74715e21e4513e19d4f29d16dc99253`).
-- `s12_domains.tsv`: byte-identical between `crates/aspis-stark-air/tests/vectors/s12_domains.tsv` and `proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/fixtures/s12_domains.tsv` (SHA-256 `eac9ab1cda65dbf146ab8159bc8653d7c89dd8ae92bf515545b9bbe7f80d6db9`).
+- `fits128-vectors.tsv`: byte-identical between `crates/solmath-stark-air/tests/data/fits128-vectors.tsv` and `proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/fits128-vectors.tsv` (SHA-256 `3ed44e5bc2c630d72884a0aa2228f7d05f018a476b4d5eb10a5caf69afe92e8a`).
+- `fits128_ref.py`: byte-identical between `crates/solmath-stark-air/tests/data/fits128_ref.py` and `proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/fits128_ref.py` (SHA-256 `bf7a0353322a304d987a69121ab681eaf74715e21e4513e19d4f29d16dc99253`).
+- `s12_domains.tsv`: byte-identical between `crates/solmath-stark-air/tests/vectors/s12_domains.tsv` and `proofs/v2/starkgen/StarkGen/FiatShamir/Discharge/fixtures/s12_domains.tsv` (SHA-256 `eac9ab1cda65dbf146ab8159bc8653d7c89dd8ae92bf515545b9bbe7f80d6db9`).
 - `StarkGen/Bytecode/Differential.lean` (`#eval write`, `#eval writeActive` during replay) generated:
-  - `agreement.tsv`: SHA-256 `a344c9fda3a708b39a134026e10bbb5e58af675e378b1c6b7dff92ed424c0d10` (matches committed `StarkGen/Bytecode/vectors/agreement.tsv` and `crates/aspis-stark-air/LEAN-AGREEMENT.md`).
-  - `active.tsv`: SHA-256 `837ae597ca1f9e125a0e3665762cfb1243e59d8cd176ddeb50996419177f7709` (matches committed `StarkGen/Bytecode/vectors/active.tsv` and `crates/aspis-stark-air/LEAN-AGREEMENT.md`).
-  - `payment.v1` (`1c386467c2b5096496652074dffb083c70db93e5f9b1784d5a6c9cb599bb5e64`) and `payment.v2` (`b87c089acef7d705451c9f1ce277fcbf8742c351832ccaddc7b7d9d436fe2e08`) match `crates/aspis-stark-air/LEAN-AGREEMENT.md`.
+  - `agreement.tsv`: SHA-256 `a344c9fda3a708b39a134026e10bbb5e58af675e378b1c6b7dff92ed424c0d10` (matches committed `StarkGen/Bytecode/vectors/agreement.tsv` and `crates/solmath-stark-air/LEAN-AGREEMENT.md`).
+  - `active.tsv`: SHA-256 `837ae597ca1f9e125a0e3665762cfb1243e59d8cd176ddeb50996419177f7709` (matches committed `StarkGen/Bytecode/vectors/active.tsv` and `crates/solmath-stark-air/LEAN-AGREEMENT.md`).
+  - `payment.v1` (`1c386467c2b5096496652074dffb083c70db93e5f9b1784d5a6c9cb599bb5e64`) and `payment.v2` (`b87c089acef7d705451c9f1ce277fcbf8742c351832ccaddc7b7d9d436fe2e08`) match `crates/solmath-stark-air/LEAN-AGREEMENT.md`.
 - `StarkGen/FiatShamir/Discharge/FitsVectors.lean` exited `0` (`360 matching prices and decisions`).
 - `StarkGen/FiatShamir/Discharge/TestCases.lean` exited `0`: all 18 verdicts matched (3 valid proofs `true` across ordinary Fibonacci, declared-compact Payment V2, and built-in masked Fibonacci; 15 single-bit proof mutations `false`).
 - Static scan across all 823 files in the local closure found `0` occurrences of `sorry`, `axiom`, `native_decide`, or `implemented_by`.

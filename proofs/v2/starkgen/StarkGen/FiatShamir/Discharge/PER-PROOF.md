@@ -24,7 +24,7 @@ outside the check.
 range. Retain the existing query majorant, let ℓ be the Johnson list bound
 and let f = n − 4. The only repeated charges are the equality, masked,
 final-round and copy rows. Add the following to the coefficients of
-`upper_le_pow2_checked` in `crates/aspis-stark/src/ok128.rs`.
+`upper_le_pow2_checked` in `crates/solmath-stark/src/ok128.rs`.
 
     ΔS_a = (n−1)n(1+dR)ℓ + 2(f−1)f
     ΔS_b = V · copy_term
@@ -46,7 +46,7 @@ The earlier experiment replaced exponent 128 by 129 in
 `register.rs::upper128`. Its finite calculation uses Rust wire widths.
 The registration rule uses the exact integer comparison above.
 
-The native harness called `aspis_stark_air::register`, `Config::validate`,
+The native harness called `solmath_stark_air::register`, `Config::validate`,
 `ceiling::air_verify_ceiling` and the existing `upper_le_pow2` at 129 on
 the bytes at revision `4cb17ac2eaf`. All ten passed registration and
 configuration validation. The eight shipped descriptions passed at 129.
@@ -67,7 +67,7 @@ columns are multiples of 2⁻¹²⁸ rounded for display.
 | [Maximum](fixtures/maximum) | 198823 | 43883545 | 0.986440 | 1.557804 | 1.558736 |
 
 The program also applies a 1,390,000 CU ceiling in
-`programs/aspis-stark-verifier/src/lib.rs`. The small example passes this
+`programs/solmath-stark-verifier/src/lib.rs`. The small example passes this
 check. It uses Fibonacci with n = 8, b = 20, q = 13, degree 255, two OOD
 points and 338 nodes per slot. The seven extra masked rounds contribute
 7·8·255·5358·atom. There are no copy links. Pricing the query row once
@@ -115,7 +115,7 @@ three scaled values above. The comparisons use rational arithmetic.
 The two payment files are in `Bytecode/vectors`. Fibonacci and chain are
 the pinned `fib_n10_b13_q21` and `chain-n10-b14` AIR files. For each of
 the four templates the input is `compiled.description` from calling the
-corresponding `aspis_stark_gadgets::templates` function with
+corresponding `solmath_stark_gadgets::templates` function with
 `Default::default()`.
 
 [Native output](registration-native.out) gives the register result,
