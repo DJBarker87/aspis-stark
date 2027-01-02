@@ -4,7 +4,7 @@ Comparison of `solmath_stark_air::register` against the Lean decoder differentia
 vectors produced by `StarkGen.Bytecode.Differential`.
 
 - Rust revision tested: `cb5639c359f148c29bd2e211c6133b1d6c009750`
-- Synced Lean tree (`proofs/v2/starkgen`): `archive/aspis-stark-bytecode` commit `59e26f6bf925968d9ab627e579b9ebe4f705875c` (receipts under `proofs/v2/starkgen/receipts/` reused unchanged)
+- Synced Lean tree (`proofs/v2/starkgen`): commit `59e26f6bf925968d9ab627e579b9ebe4f705875c` (receipts under `proofs/v2/starkgen/receipts/` reused unchanged)
 - Runner: `crates/solmath-stark-air/examples/lean_agreement.rs` (`--release`)
 - Measurement: exit `0`, `0.35 s` wall, `12,656 KiB` peak RSS, `0` swaps
 
@@ -56,7 +56,7 @@ verify exact agreement at the boundary and `Err(Error::PublicTypes)` above it:
 ## Reproduction
 
 ```sh
-cargo run --manifest-path aspis-stark-workspace/Cargo.toml \
+cargo run \
   -p solmath-stark-air --features std --example lean_agreement --release -- \
   <agreement.tsv> <active.tsv> <payment.v1> <payment.v2> \
   --b3-delta crates/solmath-stark-air/tests/vectors/b3_public_input_delta.tsv

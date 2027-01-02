@@ -300,9 +300,9 @@ The items below remained at F10 (later resolved on the pin; see `translate/PIN-T
 | Crate | File / scope | Remaining translator items at F10 | Status / reason |
 |---|---|---|---|
 | `crates/solmath-stark` | Verifier core | 21 failing + 2 timeouts (`Layout::try_new`, `verify_inner`); see §2.1 | Resolved in pin integration (`e2193a86e2d`) |
-| `crates/solmath-stark-air` | `src/logup.rs` | 2 opaque: `side_sums`, `side_sums_runs` | Resolved by flat-loop rewrite (`aspis-stark-cu`) |
-| `crates/solmath-stark-air` | `src/eval.rs` | 6 failing: `check_publics` (early-phase axiom), `selsum`, `dots`, `do_logup`, `run`, `combine` (`sorry`s) | Resolved in `aspis-stark-cu` |
-| `crates/solmath-stark-air` | `src/poseidon.rs` | 4 failing: `internal_linear`, `eval_leading`, `eval_full`, `pos2` (`sorry`s) | Resolved in `aspis-stark-cu` |
+| `crates/solmath-stark-air` | `src/logup.rs` | 2 opaque: `side_sums`, `side_sums_runs` | Resolved by flat-loop rewrite (`a32ae2aaf11`) |
+| `crates/solmath-stark-air` | `src/eval.rs` | 6 failing: `check_publics` (early-phase axiom), `selsum`, `dots`, `do_logup`, `run`, `combine` (`sorry`s) | Resolved in `a32ae2aaf11` |
+| `crates/solmath-stark-air` | `src/poseidon.rs` | 4 failing: `internal_linear`, `eval_leading`, `eval_full`, `pos2` (`sorry`s) | Resolved in `a32ae2aaf11` |
 | `crates/solmath-stark-air` | `src/validate.rs` | 1 failing: `separate_init` (early-phase axiom, 4-line fix in §4.2); 1 derived `Debug` impl `Located::fmt` (`sorry`, excluded) | Resolved in `63d3e5e079b` |
 | `crates/solmath-stark-air` | `src/builder.rs` (`--features builder`) | `builder::decode` Charon 120 s timeout | Resolved in `63d3e5e079b` |
 | `crates/solmath-stark-air` | `src/interface.rs` (outer adapter) | `evaluate_pieces` (`&[&[u8]]` nested borrow) | Thin piece-concatenation adapter; flat core `evaluate_flat`, `config_params`, `stark_config` all translate cleanly |

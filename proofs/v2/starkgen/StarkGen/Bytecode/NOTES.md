@@ -206,10 +206,10 @@ in `Air::weights`. Both frozen theorems therefore use `verifierZk`.
 | [v2](vectors/payment.v2) | `Payment.bytes2` | 294 | 8967 | `b87c089acef7d705451c9f1ce277fcbf8742c351832ccaddc7b7d9d436fe2e08` |
 
 At `ee499bb2e6038a0dc83ceae25e98e026aee71af3`, the vector writer is
-`crates/aspis-stark-air-payment-tests/tests/payment_diff.rs::payment_air_is_valid`.
+`aspis-stark-air-payment-tests/tests/payment_diff.rs::payment_air_is_valid` (source repository; not included here).
 It calls `encode` on `payment_air_v1()` and `payment_air()` from
 `tests/payment/mod.rs`. The latter is also the call in
-`crates/aspis-stark-program/src/bin/write_inputs.rs::payment::inputs`.
+`aspis-stark-program/src/bin/write_inputs.rs::payment::inputs`.
 `frozen_source.py` extracts the builder, constants, encoder and run compiler
 from an export of that revision. Its standalone driver checks byte equality
 of the v2 builder and `payment_air_v1().to_v2()`. The hashes above are
@@ -285,7 +285,7 @@ public rendering functions are shared by the two witnesses.
 ### Registered tape and honest helpers
 
 The following results use format 2 with `FLAG_PREFIX`. Rust references
-below use `aspis-stark-sparse` at `9f251841626`. Paths start in `crates`.
+below use revision `9f251841626`. Paths start in `crates`.
 Lean declarations are in `StarkGen.Zk.Prefix`. A file name before a
 declaration below identifies its source.
 The model takes the opening challenges, OOD coordinates, corrected line

@@ -13,11 +13,11 @@ Changes (newest first):
   - solmath-fields is `=0.1.0` from crates.io.
   - Honest test vectors from the generic prover are in `tests/vectors/`.
   - Configuration 1 is byte-identical.
-- 2027-01-01 v3: section "Lean model correspondence" (Config field -> `StarkGen.Config` field). Fold count and arity are fixed at two four-to-one folds (the proved shape); `validate` rejects anything else. `config_ok128(cfg)` registration hook added (admits nothing until the Lean predicate is ported). The hash trait is now `solmath_stark::Digest32` (was `aspis_core::Digest32`; same two methods) and solmath-stark has no Aspis crate dependency. Configuration 1 moved to `crates/aspis-stark-payment-tests` (Rust library name `solmath_stark_payment`, adapter `Hash<H>` from an Aspis digest backend).
+- 2027-01-01 v3: section "Lean model correspondence" (Config field -> `StarkGen.Config` field). Fold count and arity are fixed at two four-to-one folds (the proved shape); `validate` rejects anything else. `config_ok128(cfg)` registration hook added (admits nothing until the Lean predicate is ported). The hash trait is now `solmath_stark::Digest32` (was `aspis_core::Digest32`; same two methods) and solmath-stark has no Aspis crate dependency. Configuration 1 moved to `aspis-stark-payment-tests` (Rust library name `aspis_stark_payment`, adapter `Hash<H>` from an Aspis digest backend).
 - 2027-01-01 v2: `ZkWeights::accumulate` receives `m` all zero (the ZK weights are the first contribution, so an implementation may assign). `verify_recording` added (records the transcript challenges). Core pipeline implemented (`src/verify.rs`).
 - 2027-01-01 v1: first version. `Config`, `ConstraintEvaluator`, `ZkWeights`, seed and public-input convention, wire layout.
 
-This file is the contract between the parametrised verifier core (`crates/solmath-stark`) and circuit-specific code: the hand-written payment terminal (configuration 1, the Aspis-side crate `crates/aspis-stark-payment-tests`) and the AIR bytecode interpreter. The Rust definitions are in `src/config.rs` and `src/evaluator.rs`; when they change, this file changes with them and the list above says what changed.
+This file is the contract between the parametrised verifier core (`crates/solmath-stark`) and circuit-specific code: the hand-written payment terminal (configuration 1, the Aspis-side crate `aspis-stark-payment-tests`, not included here) and the AIR bytecode interpreter. The Rust definitions are in `src/config.rs` and `src/evaluator.rs`; when they change, this file changes with them and the list above says what changed.
 
 Field types: `F` is the quintic field `M31[X]/(X^5 - X - 6)` and `G = F[Y]/(Y^2 + 1)`, both from solmath-fields (`solmath_stark::field::{F, G}`; `F` is `Quintic(pub [u32; 5])` with canonical limbs). The hash is SHA-256 behind `solmath_stark::Digest32` (`src/hash.rs`: `digest(parts)` and `digest_into(parts, out)`; the Solana program passes its syscall backend). solmath-stark depends only on solmath-fields in its normal build.
 
@@ -134,7 +134,7 @@ The order `2^31` of the circle group bounds `L` by 30. The limit 28 comes from t
 |---|---|
 | `zk = None` | `fib_n8_b8_q16`, `fib_n10_b6_q12` |
 | `zk = Some` with `NoZk` weights (zero mask) | `fib_n8_b8_q16_mask` |
-| `zk = Some` with real weights (`PaymentZk`) | payment V2 proofs (`crates/aspis-stark-payment-tests`) |
+| `zk = Some` with real weights (`PaymentZk`) | payment V2 proofs (`aspis-stark-payment-tests`) |
 | `AirBinding::Hash` | the three Fibonacci vectors; payment bound-mode proofs |
 | `AirBinding::None` | payment V2 proofs |
 | `RowOffset::Next` | all of the above |
@@ -153,7 +153,7 @@ The public input is an opaque byte string given as a list of slices (so a caller
 
 ## Lean model correspondence
 
-The soundness model (`proofs/v2/starkgen/StarkGen/Config.lean`, worktree aspis-stark-sound) fixes V2's protocol shape: the fifteen-stage transcript order, exactly two folds, each four-to-one, and degree-two final rounds. Other fold counts or arities are outside the proved shape, and `Config::validate` rejects them (`fold_log_arity` must be `[2, 2]`). Registration calls `config::config_ok128(cfg)` after `validate`. That function is the computable 128-bit predicate from the Lean side; it admits no configuration until that predicate is ported.
+The soundness model (`proofs/v2/starkgen/StarkGen/Config.lean`) fixes V2's protocol shape: the fifteen-stage transcript order, exactly two folds, each four-to-one, and degree-two final rounds. Other fold counts or arities are outside the proved shape, and `Config::validate` rejects them (`fold_log_arity` must be `[2, 2]`). Registration calls `config::config_ok128(cfg)` after `validate`. That function is the computable 128-bit predicate from the Lean side; it admits no configuration until that predicate is ported.
 
 | Rust (`Config` / derived) | `StarkGen.Config` | Payment (config 1) = Lean `v2` |
 |---|---|---|

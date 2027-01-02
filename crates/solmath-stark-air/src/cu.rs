@@ -4,7 +4,7 @@
 //! unit of a macro-instruction's work: the largest cost measured over both
 //! overflow-check settings and four input sets (two random, two with every
 //! limb and public value at `P - 1` and every bit 1 or 0), plus 3 per cent,
-//! rounded up (`tests/ceiling_bench.rs`, `bench/run.sh`). The measurements
+//! rounded up (`ceiling_bench`, `bench/run.sh`; source-repository payment tests). The measurements
 //! are in `CU.md`.
 
 use crate::air::{table_view, Air, TableView};

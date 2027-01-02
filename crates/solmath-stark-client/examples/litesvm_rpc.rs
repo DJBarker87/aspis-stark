@@ -4,7 +4,7 @@
 //! the exact production sBPF v3 ELFs (`$STARK_ELF_DIR/{solmath_stark_verifier,solmath_stark_example_caller,aspis_upload}.so`).
 //!
 //! Usage:
-//!   STARK_ELF_DIR=/path/to/elfs cargo run --manifest-path aspis-stark-workspace/Cargo.toml \
+//!   STARK_ELF_DIR=/path/to/elfs cargo run \
 //!     --release -p solmath-stark-client --example litesvm_rpc -- 127.0.0.1:18999
 
 use solmath_stark_client::{Address, Programs};

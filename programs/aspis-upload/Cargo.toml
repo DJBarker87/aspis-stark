@@ -1,8 +1,8 @@
 [package]
 name = "aspis-upload"
-edition.workspace = true
-license.workspace = true
-version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
 description = "Header-free proof/statement upload buffers with seed-authenticated write and close"
 
 [lib]
@@ -13,5 +13,10 @@ default = []
 no-entrypoint = []
 
 [dependencies]
-solana-program.workspace = true
+solana-program = "2.3.0"
 solana-sdk-ids = "2.2.1"
+
+# Its own workspace: Cargo.lock beside this file pins the dependency versions of the
+# recorded build (22,040 bytes, SHA-256 5f0829cb…, docs/DEVNET.md).
+[workspace]
+resolver = "2"

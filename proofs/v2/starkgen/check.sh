@@ -2,8 +2,8 @@
 # Compile StarkGen targets and their local import closure one file at a time,
 # each in its own capped systemd scope (MemoryHigh=6G, MemoryMax=8G, no swap).
 # Run from a build workspace containing src/ (the lean436 sources, the
-# vendored ArkLib and CompPoly sources of bchlink/vendor, and src/StarkGen) and
-# an empty or previously filled lib/. AENEAS_LEAN and
+# vendored ArkLib and CompPoly sources of bchlink/vendor, and src/StarkGen; workspace.sh
+# assembles it) and an empty or previously filled lib/. AENEAS_LEAN and
 # LEAN_BIN_DIR name the pinned Aeneas Lean backend (0d21a9ec, Mathlib 9d581dff)
 # and the Lean 4.36.0-rc2 toolchain; their compiled libraries are only read.
 set -euo pipefail

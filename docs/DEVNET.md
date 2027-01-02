@@ -95,21 +95,13 @@ Cause:
 Exact reproducible build command (Linux x86_64, `solana-cargo-build-sbf 2.3.0`, Solana platform-tools `v1.57`): extract the git revision to a fixed canonical path (for example `/tmp/aspis-stark-build` or `/src` in a container) before building so local path dependencies receive identical Cargo metadata hashes:
 
 ```sh
-REV=<git-commit>
-BUILD_DIR=/tmp/aspis-stark-build
-OUT_DIR=/tmp/aspis-stark-out
-rm -rf "$BUILD_DIR" "$OUT_DIR"
-mkdir -p "$BUILD_DIR" "$OUT_DIR"
-git archive "$REV" Cargo.toml Cargo.lock aspis-stark-workspace crates programs \
-  | tar -C "$BUILD_DIR" -xf -
-CARGO_PROFILE_RELEASE_LTO=fat \
-CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-CARGO_PROFILE_RELEASE_OPT_LEVEL=2 \
-CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=false \
-CARGO_TARGET_DIR="$OUT_DIR/target" \
-cargo-build-sbf --manifest-path "$BUILD_DIR/programs/aspis-stark-verifier/Cargo.toml" \
-  --sbf-out-dir "$OUT_DIR" --tools-version v1.57 --arch v3 --offline -j 2 -- --locked
+programs/solmath-stark-verifier/build-recorded-layout.sh 108b1ce \
+  programs/aspis-stark-verifier /tmp/aspis-stark-out/verifier
+programs/solmath-stark-verifier/build-recorded-layout.sh 108b1ce \
+  programs/aspis-stark-example-caller /tmp/aspis-stark-out/caller
 ```
+
+The script extracts the revision to `BUILD_DIR=/tmp/aspis-stark-build`, moves the workspace manifest and `Cargo.lock` into `aspis-stark-workspace/` (the layout of the deployed build, with each member naming that directory in `package.workspace`), and runs `cargo-build-sbf` with the profile variables above. Revision `108b1ce` holds the deployed sources (program directories `programs/aspis-stark-verifier` and `programs/aspis-stark-example-caller` at that revision). `aspis-upload` is its own workspace with its own `Cargo.lock`; `programs/solmath-stark-verifier/build-sbf.sh programs/aspis-upload <out>` reproduces the 22,040-byte build (`5f0829cb…`).
 
 Passing the same fixed `BUILD_DIR` (with `--features harness-ids` when building the LiteSVM caller variant) reproduces the `.so` byte-for-byte regardless of `OUT_DIR`, `CARGO_TARGET_DIR`, or the caller's checkout path.
 

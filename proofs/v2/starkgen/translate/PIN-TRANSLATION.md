@@ -1,7 +1,7 @@
 # Three-Crate Charon / Aeneas Translation Record
 
 Extraction script: `proofs/v2/starkgen/translate/emit_all_crates.sh`
-Source commit: `57e5c80ef55` (`aspis-stark-pin2`, updated `stark` and `air` for `fits128`; `air_builder` and `prover` unchanged from `63d3e5e079b`)
+Source commit: `57e5c80ef55` (updated `stark` and `air` for `fits128`; `air_builder` and `prover` unchanged from `63d3e5e079b`)
 
 ## Pinned Toolchain
 

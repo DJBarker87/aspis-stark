@@ -1,6 +1,6 @@
 # Rebuilding the Aspis V2 payment statement from gadgets
 
-This document evaluates whether `solmath-stark-gadgets` and `solmath-stark-circuit` are sufficient to express the Aspis V2 payment statement (`crates/aspis-statement/src/pool_v1/f5w24_terminal.rs`, `f5w24_trace.rs`, `f5w24_copy.rs`, and the bytecode reference `payment_air()` in `crates/aspis-stark-air-payment-tests/tests/payment/mod.rs`). The rebuilt circuit lives in the standalone test crate `crates/aspis-stark-gadgets-payment-tests`, accepts witnesses derived from real transfer and withdrawal fixtures with the exact 304 public inputs of `payment_air()`, rejects mutated witnesses for every component, compiles to a registered AIR description with a static verify ceiling of `1,363,701 CU` (below the `1,390,000 CU` registration limit), and proves and verifies end to end.
+This document evaluates whether `solmath-stark-gadgets` and `solmath-stark-circuit` are sufficient to express the Aspis V2 payment statement (`crates/aspis-statement/src/pool_v1/f5w24_terminal.rs`, `f5w24_trace.rs`, `f5w24_copy.rs`, and the bytecode reference `payment_air()` in `aspis-stark-air-payment-tests/tests/payment/mod.rs`). The rebuilt circuit lives in the standalone test crate `aspis-stark-gadgets-payment-tests` (both test crates are in the source repository and not included here), accepts witnesses derived from real transfer and withdrawal fixtures with the exact 304 public inputs of `payment_air()`, rejects mutated witnesses for every component, compiles to a registered AIR description with a static verify ceiling of `1,363,701 CU` (below the `1,390,000 CU` registration limit), and proves and verifies end to end.
 
 ## 1. Payment components and gadget mapping
 
@@ -40,7 +40,7 @@ Total reduction on `gadget_payment`: `-752,569 CU` verify ceiling (`-734,380 CU`
 
 ## 3. Cost comparison against `payment_air()`
 
-Both circuits were compiled and measured in `crates/aspis-stark-gadgets-payment-tests/tests/payment_from_gadgets.rs` (`cargo test --release`). Static ceilings come from `solmath_stark_air::register` and `solmath_stark_circuit::ceiling::verify_ceiling`; estimated verification CU is `verify_ceiling x 0.918` (the highest measured ratio across verifier-program profiles). For context, on sBPF v3 (overflow checks off, `crates/solmath-stark-air/CU.md`), `payment_air()` measures `294,455 CU` for `evaluate` (versus its `586,918 CU` static interpreter ceiling), and the reference V2-PIN-9 + FOLDPIN verifier measures `1,065,065 CU` adversarial peak.
+Both circuits were compiled and measured in `aspis-stark-gadgets-payment-tests/tests/payment_from_gadgets.rs` (`cargo test --release`). Static ceilings come from `solmath_stark_air::register` and `solmath_stark_circuit::ceiling::verify_ceiling`; estimated verification CU is `verify_ceiling x 0.918` (the highest measured ratio across verifier-program profiles). For context, on sBPF v3 (overflow checks off, `crates/solmath-stark-air/CU.md`), `payment_air()` measures `294,455 CU` for `evaluate` (versus its `586,918 CU` static interpreter ceiling), and the reference V2-PIN-9 + FOLDPIN verifier measures `1,065,065 CU` adversarial peak.
 
 | Metric | `payment_air()` (hand-written AIR) | `gadget_payment` (rebuilt from gadgets) | Difference |
 |---|---:|---:|---:|
@@ -81,7 +81,7 @@ The one hand-tuned mechanism in `payment_air()` not used by `gadget_payment` is 
 
 ## 5. Verification result
 
-`crates/aspis-stark-gadgets-payment-tests/tests/payment_from_gadgets.rs` passes all tests:
+`aspis-stark-gadgets-payment-tests/tests/payment_from_gadgets.rs` passes all tests:
 
 * Six real V2 payment fixtures (transfers and withdrawals, varying fees, leaf counts, and second-slot occupancy) produce public-input vectors identical to `payment::encode_publics` and pass `Circuit::check`.
 * Fifteen mutation cases (corrupted `auth_secret`, `nk`, `salt`, occupancy violation, lane sibling, super-root bit, fee mismatch, inflated change, modular underflow in `partial`, wrong `asset_id`, wrong recipient or change owner, corrupted frontier, wrong carry frontier, withdrawal amount mismatch, and direct trace-cell tampering) are rejected by `Circuit::check`.

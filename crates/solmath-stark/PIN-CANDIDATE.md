@@ -2,14 +2,13 @@
 
 ## 1. Source Revisions
 
-- Candidate branch: `aspis-stark-pin2`
 - Code & translation-recipe commit (verified below): `401d48c3223` (code at `57e5c80ef55`)
 - Common base: `4cb17ac2eaf`
-- Merged branches (zero textual conflicts):
-  - `aspis-stark-pin` (`fc59273c7a5`): recipient binding and registration rules
-  - `aspis-stark-cu` (`a32ae2aaf11`): sBPF v3 VERIFY compute savings A1–A12, B1–B2 (merged at `c799d2259fe`)
-  - `aspis-stark-unblock` (`47382003fab`): Charon/Aeneas translation unblocking for `solmath-stark-air` and `solmath-stark-prover` (merged at `0c128aedf2b`)
-- Additional commits on `aspis-stark-pin2`:
+- Merged revisions (zero textual conflicts):
+  - `fc59273c7a5`: recipient binding and registration rules
+  - `a32ae2aaf11`: sBPF v3 VERIFY compute savings A1–A12, B1–B2 (merged at `c799d2259fe`)
+  - `47382003fab`: Charon/Aeneas translation unblocking for `solmath-stark-air` and `solmath-stark-prover` (merged at `0c128aedf2b`)
+- Additional commits:
   - `e2193a86e2d`: `solmath-stark` core translation unblocking (`ConfigMeta`, staged `Layout::try_new_meta`, staged `verify_flat`, flattened `ConfigMeta::validate`/`encode_into`/`ok128`/`fold`/`merkle`/`semantic`/`transcript`/`weights`, `interface::stark_config_meta`)
   - `63d3e5e079b`: `solmath-stark-air` (`validate::separate_init` flattened, `builder::decode` split into flat section helpers + 7,101-case differential oracle) and `solmath-stark-prover` (`portable::par_ranges_seq` + `--features serial` twin proved equal by unit and fixed-seed proof tests)
   - `cae6ac10fb0`: reproducible 3-crate extraction script (`proofs/v2/starkgen/translate/emit_all_crates.sh`) and translation record (`proofs/v2/starkgen/translate/PIN-TRANSLATION.md`)
@@ -42,7 +41,7 @@ Built twice from clean on Linux x86_64 from canonical source path `/tmp/aspis-st
 | `solmath_stark_example_caller.so` | default (devnet IDs) | **30,576** | `e82b98ce81b9a58236bf7affbb54df2dc5ff458db57cc1a30fd9bf16464c9426` | 0 | 432 (`invoke_verify_with_id`) |
 | `solmath_stark_example_caller.so` | `harness-ids` | **30,576** | `1762d5c6dd4e43c83dd0a8e753b228e10aef15d920fc14a5159570a3ca962abf` | 0 | 432 (`invoke_verify_with_id`) |
 
-Verifier ELF size deltas: `+7,480` B vs prior pin candidate `cae6ac10fb0` (`916,808` B), `-33,144` B vs `aspis-stark-pin` (`957,432` B), `-11,568` B vs `aspis-stark-cu` (`935,856` B), `+13,376` B vs current devnet deployment (`910,912` B).
+Verifier ELF size deltas: `+7,480` B vs prior pin candidate `cae6ac10fb0` (`916,808` B), `-33,144` B vs `fc59273c7a5` (`957,432` B), `-11,568` B vs `a32ae2aaf11` (`935,856` B), `+13,376` B vs current devnet deployment (`910,912` B).
 
 Top 10 stack frames of `solmath_stark_verifier.so` (all `< 4,096` B; splitting `fits128` into dedicated helpers removed `ok128::upper_le_pow2` at `3,984` B from the binary and reduced the worst `ok128` frame to `800` B in `ok128::add_u_o` and `792` B in `ok128::fits128_inner`):
 
@@ -138,7 +137,7 @@ Documented exclusions outside target entry points: derived `core::fmt::Debug` (`
 | `lean_agreement` (`--features std --release`) | 6,628 distinct TSV (`agreement.tsv` 6,144 + `active.tsv` 451 + `s12_domains.tsv` 33) + `payment.v1` + `payment.v2` + `b3_public_input_delta.tsv` 7, 0 disagreements | 0 | 2.22 s | 188,876 KiB | 0 |
 | `declared_vectors` (`--ignored --release`) | 4 positives + 4,139 rejections, 0 failures | 0 | 71.51 s | 586,616 KiB | 0 |
 | `solmath-stark-prover --features serial --test proof_bytes_pin` | 7/7 fixed-seed proofs byte-identical to default prover and pin branch | 0 | 5.71 s | 240,696 KiB | 0 |
-| `aspis-stark-program` full suite (sBPF v3, `harness-ids`) | 14 passed, 0 failed (`air_compat`, `ceiling`, `like_for_like`, `masked` 3, `matrix` [55 negative cases], `redirect_resistance` 2, `s12_register_cu` [16 AIR IDs + S12 `0x127`], `sparse` 3, `templates`) | 0 | 76.58 s | 1,156,516 KiB | 0 |
+| `aspis-stark-program` full suite (source repository, not included here; sBPF v3, `harness-ids`) | 14 passed, 0 failed (`air_compat`, `ceiling`, `like_for_like`, `masked` 3, `matrix` [55 negative cases], `redirect_resistance` 2, `s12_register_cu` [16 AIR IDs + S12 `0x127`], `sparse` 3, `templates`) | 0 | 76.58 s | 1,156,516 KiB | 0 |
 | `aspis-stark-program --test ownmask -- --ignored` | `declaration_checks` + `declared_transactions` passed | 0 | 0.41 s | 103,024 KiB | 0 |
 | `solmath-stark-client` full suite (devnet-ID ELFs) | 16 passed, 0 failed (`litesvm` 11 + `review_b_programs` 5) | 0 | 83.17 s | 2,167,368 KiB | 0 |
 | `crates/solmath-stark-prover/tests/test_fixed_tape.py` | 2 passed, 0 failed | 0 | 11.93 s | 987,004 KiB | 0 |
@@ -149,7 +148,7 @@ Documented exclusions outside target entry points: derived `core::fmt::Debug` (`
 
 ## 7. Devnet In-Place Upgrade Checklist
 
-No deployment was executed on this branch. To upgrade Solana devnet (`EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`) in place from the current deployed binaries (`crates/aspis-stark-program/DEVNET.md`):
+No deployment was executed on this branch. To upgrade Solana devnet (`EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`) in place from the current deployed binaries (`docs/DEVNET.md`):
 
 1. **Extend and upgrade `solmath-stark-verifier` (`JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x`, ProgramData `FXv2tbXVUJTzmniavy11fpAH51HhLtrDq1t9hTZyGVPR`):**
    - Current ProgramData size: `910,912` B. Required size: at least **`924,288` B** (`+13,376` B extension).
@@ -173,7 +172,7 @@ No deployment was executed on this branch. To upgrade Solana devnet (`EtWTRABZaY
    - Verify `solana program dump` SHA-256 parity for `solmath-stark-verifier` and `solmath-stark-example-caller`.
    - Re-verify existing pre-upgrade AIR accounts and all four new default template AIR accounts via `solmath-stark-example-caller` (testing both `SOURCE_BOUND_INLINE` and `SOURCE_BOUND_ACCOUNT`).
    - Confirm on-chain refusals: S12 `ScopeDomains` (`0x127`), B1 unauthorized record overwrite, B3 `> 10,239`-byte public input (`Error::PublicTypes`, `0x108`), F3 `WrongBound` (`0x53544b07`), tampered-bound verifier rejection (`0x201`), and `Error::Security` (`0x118`) on descriptions failing `fits128`.
-   - Update `crates/aspis-stark-program/DEVNET.md` with new upgrade slots/signatures/hashes and run `npm run sync-devnet` in `js/solmath-stark`.
+   - Update `docs/DEVNET.md` with new upgrade slots/signatures/hashes and run `npm run sync-devnet` in `js/solmath-stark`.
 
 ## 8. Registration test
 

@@ -8,7 +8,7 @@ A failed derivation, overflow or false comparison returns false and
 in `crates/solmath-stark/src/config.rs::config_ok128`. The existing diagnostic
 `bits` and `upper_le_pow2` measure the old charge.
 
-The reference sources are at `fc59273c7a5` on aspis-stark-pin.
+The reference sources are at `fc59273c7a5`.
 [FitsInteger.lean](FitsInteger.lean) defines `fits128Int` and proves the
 integer identity. [FitsBridge.lean](FitsBridge.lean) proves
 `fits128Int_iff_valid` with zero slack on validated descriptions and
@@ -138,8 +138,8 @@ validated bytes. A failure of another rule still rejects the description.
 | Boundaries | 100 | 66 | 34 | 26 | 74 |
 | Total | 14740 | 5612 | 9128 | 5570 | 9170 |
 
-The corpus follows `tests/register_diff.rs` at `0c128aedf2b` on
-aspis-stark-pin2 in order, including duplicates. It reads the 6,144
+The corpus follows `tests/register_diff.rs` at `0c128aedf2b`
+in order, including duplicates. It reads the 6,144
 agreement rows, 451 active rows, 33 S12 rows and both payments, then
 applies 4,000 mutations to each payment using one xorshift64 stream.
 No corpus row changes verdict. To regenerate, pass `--native` and the

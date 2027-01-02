@@ -17,7 +17,7 @@ bash crates/solmath-stark-wasm/build.sh
 cd js/solmath-stark && npm install && npm run sync-wasm && npm run build
 ```
 
-Devnet program IDs are generated from `crates/aspis-stark-program/DEVNET.md` (single source of truth, cross-checked against `crates/solmath-stark-cpi/src/lib.rs` on every build via `npm run check-devnet`).
+Devnet program IDs are generated from `docs/DEVNET.md` (single source of truth, cross-checked against `crates/solmath-stark-cpi/src/lib.rs` on every build via `npm run check-devnet`).
 
 ## Quick start (`proveAndVerify`)
 
@@ -106,7 +106,7 @@ Pass `feeSponsor` to `proveAndVerify` (in either `'session'` or `'wallet-batch'`
 
 ### Solana devnet program IDs
 
-Generated from `crates/aspis-stark-program/DEVNET.md` (matches `solmath_stark_cpi::devnet`):
+Generated from `docs/DEVNET.md` (matches `solmath_stark_cpi::devnet`):
 
 | Program | Program ID |
 |---|---|

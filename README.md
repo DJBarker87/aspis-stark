@@ -109,7 +109,7 @@ cargo test --workspace --release --exclude solmath-stark-client
 cargo test -p solmath-stark-air --features builder --release
 ```
 
-For client tests, build on Linux with `programs/solmath-stark-verifier/build-sbf.sh` (Solana platform-tools v1.57), set `STARK_ELF_DIR`, and run `cargo test -p solmath-stark-client --release`. Replay the Lean 4 proofs with `proofs/v2/starkgen/check.sh`.
+For client tests, build on Linux with `programs/solmath-stark-verifier/build-sbf.sh` (Solana platform-tools v1.57), set `STARK_ELF_DIR`, and run `cargo test -p solmath-stark-client --release`. Replay the Lean 4 proofs with `proofs/v2/starkgen/check.sh` in a workspace assembled by `proofs/v2/starkgen/workspace.sh`.
 
 ## Licence
 

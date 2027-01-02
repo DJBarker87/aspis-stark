@@ -1,4 +1,4 @@
-// Generated from crates/aspis-stark-program/DEVNET.md by scripts/sync-devnet.mjs.
+// Generated from docs/DEVNET.md by scripts/sync-devnet.mjs.
 // Do not edit by hand; run `npm run sync-devnet` to regenerate.
 import type { Address } from '@solana/kit';
 
@@ -10,7 +10,7 @@ export interface ProgramIds {
 
 /**
  * Program IDs for the Solana devnet deployment.
- * Single source of truth: `crates/aspis-stark-program/DEVNET.md` (cross-checked against `solmath_stark_cpi::devnet`).
+ * Single source of truth: `docs/DEVNET.md` (cross-checked against `solmath_stark_cpi::devnet`).
  */
 export const DEVNET_PROGRAMS: Readonly<ProgramIds> = Object.freeze({
   verifier: 'JYaNbM9tdQzw4bqKbfzGwu943L3FWRNGmGjhduCLn1x' as Address,

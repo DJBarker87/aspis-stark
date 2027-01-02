@@ -3,7 +3,7 @@
 //! as `payment.v1` and `payment.v2`).
 //!
 //! Usage:
-//!   cargo run --manifest-path aspis-stark-workspace/Cargo.toml \
+//!   cargo run \
 //!     -p solmath-stark-air --features std --example lean_agreement --release -- \
 //!     <agreement.tsv> <active.tsv> [payment.v1 payment.v2 ...]
 

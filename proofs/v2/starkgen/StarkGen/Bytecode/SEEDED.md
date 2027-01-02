@@ -1,6 +1,6 @@
 # Seeded PREFIX attempts
 
-The source pin is `archive/aspis-stark-main` at
+The source pin is
 `cb5639c359f148c29bd2e211c6133b1d6c009750`. Names below are relative
 to `crates/solmath-stark-prover/src` and, where marked verifier,
 `crates/solmath-stark/src`. The experiment uses a fresh uniform 32-byte

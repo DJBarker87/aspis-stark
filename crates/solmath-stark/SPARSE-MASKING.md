@@ -242,7 +242,7 @@ constrained helpers do not supply.
 ### Payment cost estimate
 
 I counted the actual version-2 payment description with
-`aspis-stark-air-payment-tests/tests/sparse_layout.rs::payment_counts`.
+`aspis-stark-air-payment-tests/tests/sparse_layout.rs::payment_counts` (source repository; not included here).
 The copy selector covers 215 rows in 138 runs. In coefficient order there
 are 12 distinct inactive masks on blocks of 16. The free sets of the 27
 base columns have 221 to 796 entries including the balancing row 1023.
@@ -509,7 +509,9 @@ systemd-run --user --scope -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=0 \
 
 Set CARGO_BUILD_JOBS=2, RAYON_NUM_THREADS=2 and RUST_TEST_THREADS=1.
 Use the v1.57 platform tools LLVM bin directory for LLVM_BIN. The builds
-produce no deployment keypairs. Equivalent shell commands follow.
+produce no deployment keypairs. Equivalent shell commands follow. Lines naming
+`aspis-stark-program` or a `*-payment-tests` crate ran in the source repository;
+those crates are not included here.
 
 ```bash
 export STARK_ELF_DIR=$PWD/elf STARK_INPUTS=$PWD/inputs
@@ -530,7 +532,7 @@ mkdir -p "$STARK_ELF_DIR"
 )
 sha256sum elf/*.so
 stark_test() {
-  cargo test --manifest-path aspis-stark-workspace/Cargo.toml --offline --locked --release -j2 "$@"
+  cargo test --offline --locked --release -j2 "$@"
 }
 stark_test -p solmath-stark -p solmath-stark-air -p solmath-stark-prover --lib
 stark_test -p solmath-stark-air -p solmath-stark-circuit -p solmath-stark-prover -p solmath-stark-explain \

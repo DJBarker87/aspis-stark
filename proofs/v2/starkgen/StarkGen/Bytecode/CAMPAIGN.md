@@ -85,7 +85,7 @@ across attempts on the shared oracle.
 
 These are the masked interval defaults in the fix revision identified in
 [REFINEMENT.md](REFINEMENT.md), using the default and corrected-size
-tables in `aspis-stark-workspace/INTEGRATION-NOTES.md`. All four use
+tables in the source repository's `INTEGRATION-NOTES.md` (not included here). All four use
 k = 10, b = 14, 19 queries, degree 28, nCh = 17, o = 2, u = 16,
 g = 8 and F₀ = 1024 − 922 − 1 = 101. The claim template has one
 tuple link. The three slot capacities are 336, 336 and 300 nodes.

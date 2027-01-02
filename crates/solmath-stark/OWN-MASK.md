@@ -190,7 +190,7 @@ ceiling estimates refer to VERIFY alone.
 | Declared withdrawal, fee 0 | 803,946 | 1,089,856 | 1,094,110 | 1,306,362 |
 | FOLDPIN kernel bench, same bound proof as first transfer | — | — | 997,788 | — |
 | FOLDPIN kernel bench, original V2 seed and proof | — | — | 1,001,648 | — |
-| [Devnet zero weights](../aspis-stark-program/DEVNET.md), verifier 28892b9c | 802,698 | — | 1,053,948 | — |
+| [Devnet zero weights](../../docs/DEVNET.md), verifier 28892b9c | 802,698 | — | 1,053,948 | — |
 | [Prior grouped placement estimate](SPARSE-MASKING.md#payment-cost-estimate) | — | — | — | 1,293,361 |
 
 The first declared transaction cost 39,523 CU above the historical devnet
@@ -303,9 +303,9 @@ the stark workspace run the payment prover tests `declared` and
 `declared_vectors` (the latter with `--ignored --nocapture` and
 STARK_INPUTS set). Build the verifier, example caller with harness-ids
 and Upload using `programs/solmath-stark-verifier/build-sbf.sh`. In a
-separate copy run the payment prover test crate's `bench/prepare.sh`
+separate copy run the payment prover test crate's `bench/prepare.sh` (source repository)
 with those same inputs. Put the four ELFs in STARK_ELF_DIR. Run
-`aspis-stark-program` tests `ownmask` and `profile` with ignored tests
+`aspis-stark-program` (source repository; not included here) tests `ownmask` and `profile` with ignored tests
 enabled, STARK_PROFILE set to `plain,own0` and STARK_OUT set. Use
 `tools/profile.py` with the matching unstripped ELFs. For the kernel
 trace set SBF_TRACE_DIR and filter to the bench program in `payment_kernel`.

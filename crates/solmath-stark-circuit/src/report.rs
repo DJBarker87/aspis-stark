@@ -8,7 +8,7 @@ use solmath_stark_air::cu;
 /// Solana's per-transaction compute limit.
 pub const CU_LIMIT: u64 = 1_400_000;
 /// Bytes per staging write of the upload program used by the verifier program
-/// (`crates/aspis-stark-program/INTEGRATION.md`, branch `aspis-stark-program`).
+/// (`CHUNK_BYTES` in `crates/solmath-stark-client/src/lib.rs`).
 pub const CHUNK_BYTES: usize = 960;
 /// Largest account growth per instruction; a description needs
 /// `ceil((64 + len) / 10240)` `REGISTER_AIR` instructions, all in one transaction.

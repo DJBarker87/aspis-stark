@@ -1,7 +1,7 @@
 # Statement audit: solmath-stark non-interactive soundness (`ordinary_bound` and relatives)
 
-Audited tree: branch `aspis-stark-sound-audit` at `b916f5a04a6`, Lean project
-`proofs/v2/starkgen`. Rust reference: `d13ac37aa2b` (`archive/aspis-stark-fix`).
+Audited tree: revision `b916f5a04a6`, Lean project
+`proofs/v2/starkgen`. Rust reference: `d13ac37aa2b`.
 Paths below are relative to `proofs/v2/starkgen/StarkGen` unless stated.
 This is a reading audit. No Lean file was edited, nothing new was proved, and no
 compile was run: the `#print axioms` evidence is the committed receipts, whose
@@ -246,7 +246,7 @@ public-buffer cap, which makes it weaker and so covers more descriptions.
   at d13ac37aa2b.** `git grep` at that revision finds no `scope_domains`, `ScopeDomains` or
   equivalent length/prefix test.
 - The check exists in `crates/solmath-stark-air/src/register.rs:32,253` at commit `732e756aee0`
-  (not an ancestor of `archive/aspis-stark-fix`).
+  (not an ancestor of `d13ac37aa2b`).
 - `NON-INTERACTIVE.md` section 1 states that S12 is enforced by `scope_domains`. That is
   true of the branch, not of the modelled verifier revision.
 - The S12 text there (public bytes `4·pubs.len`, frame lengths `39+20·nCols`, `79`, `102`)

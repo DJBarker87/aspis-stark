@@ -1,7 +1,7 @@
 import StarkGen.Bytecode.PaymentMask
 import StarkGen.StrategyDefs
 
-/-! Joint build with aspis-stark-strategy at a533f22c7b2. The strategy
+/-! Joint build with the strategy interface at revision a533f22c7b2. The strategy
 interface requires two LogUp lanes, hence the nonempty table premise. -/
 namespace StarkGen.Bytecode
 variable {B E K I₂ : Type} [Field B] [Field E] [Field K]

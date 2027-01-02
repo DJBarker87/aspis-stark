@@ -1,6 +1,6 @@
 # Translation interface for the fresh masked prover
 
-The source pin is `archive/aspis-stark-fix` at
+The source pin is
 `d13ac37aa2b058d6f49932ff825d7b0d52280eac`. Paths below start at
 `crates/solmath-stark-prover/src` (P), `crates/solmath-stark-air/src` (A),
 `crates/solmath-stark/src` (V) and `crates/solmath-stark-circuit/src` (C).

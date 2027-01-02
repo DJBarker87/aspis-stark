@@ -4,7 +4,7 @@
 #   - air_header -> SolmathStarkAirHeader (crates/solmath-stark-air: air::view_header, format::valid_v2_flags)
 #
 # Full crate extractions (including ok128 and fits128) live in emit_all_crates.sh.
-# Requires: ASPIS_TOOLS_BIN (verified against proofs/v2/extract/tools.sha256).
+# Requires: ASPIS_TOOLS_BIN (verified against proofs/v2/starkgen/translate/tools.sha256).
 # Usage: bash emit_slices.sh <repo_root> <work_dir> [air_header]
 set -euo pipefail
 REPO=$(realpath "${1:?repository root}")
@@ -16,9 +16,12 @@ fi
 
 : "${ASPIS_TOOLS_BIN:?}"
 mkdir -p "$WORK"
+# Workspace manifest relative to REPO, and the pinned tool hashes (both overridable).
+MANIFEST=${MANIFEST:-Cargo.toml}
+TOOLS_SHA256=${TOOLS_SHA256:-$REPO/proofs/v2/starkgen/translate/tools.sha256}
 
 (cd "$ASPIS_TOOLS_BIN" && sha256sum charon charon-driver aeneas) >"$WORK/tools.sha256"
-diff -u "$REPO/proofs/v2/extract/tools.sha256" "$WORK/tools.sha256"
+diff -u "$TOOLS_SHA256" "$WORK/tools.sha256"
 
 unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_ENCODED_RUSTFLAGS CHARON_TOOLCHAIN_IS_IN_PATH
 export RUSTUP_TOOLCHAIN=nightly-2026-09-17
@@ -50,7 +53,7 @@ for target in "$@"; do
         --start-from "solmath_stark_air::air::view_header" \
         --start-from "solmath_stark_air::format::valid_v2_flags" \
         --dest-file "$OUT/out.llbc" \
-        -- --manifest-path aspis-stark-workspace/Cargo.toml \
+        -- --manifest-path "$MANIFEST" \
         -p solmath-stark-air --locked --offline --release --lib --jobs 2
       ;;
     *)

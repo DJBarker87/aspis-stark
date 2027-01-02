@@ -10,7 +10,7 @@ Proving is separate (`crates/solmath-stark-prover`).
 - Example caller: `5K3Gd8LNFLbBA2jEDhUB79utZPdwXkimE2Sa8375jEK`
 - Staging / upload: `6PYiup2nQ8CoYtRSYwzev4YX2t1n9ZY3wXEC7VYZx7Kk`
 
-See `crates/aspis-stark-program/DEVNET.md` for deploy transactions, ELF hashes, and measured devnet costs.
+See `docs/DEVNET.md` for deploy transactions, ELF hashes, and measured devnet costs.
 
 ## Library API
 
@@ -33,8 +33,7 @@ Transactions are assembled as SIMD-0385 Transaction V1 messages carrying the com
 Build:
 
 ```sh
-cargo build --manifest-path aspis-stark-workspace/Cargo.toml \
-  -p solmath-stark-client --example solmath-stark --release
+cargo build -p solmath-stark-client --example solmath-stark --release
 ```
 
 Subcommands:
@@ -60,7 +59,6 @@ The LiteSVM integration suite (`tests/litesvm.rs`) runs against the compiled sBP
 
 ```sh
 STARK_ELF_DIR=/path/to/elfs cargo test \
-  --manifest-path aspis-stark-workspace/Cargo.toml \
   -p solmath-stark-client --test litesvm --release -- --test-threads=1
 ```
 

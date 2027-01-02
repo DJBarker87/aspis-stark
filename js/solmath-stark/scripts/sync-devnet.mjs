@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generates `src/generated/devnet-programs.ts` from `crates/aspis-stark-program/DEVNET.md`
+ * Generates `src/generated/devnet-programs.ts` from `docs/DEVNET.md`
  * and cross-checks exact agreement with `crates/solmath-stark-cpi/src/lib.rs`.
  *
  * Usage:
@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(pkgRoot, '..', '..');
 
-const devnetMdPath = path.join(repoRoot, 'crates', 'aspis-stark-program', 'DEVNET.md');
+const devnetMdPath = path.join(repoRoot, 'docs', 'DEVNET.md');
 const cpiRsPath = path.join(repoRoot, 'crates', 'solmath-stark-cpi', 'src', 'lib.rs');
 const outPath = path.join(pkgRoot, 'src', 'generated', 'devnet-programs.ts');
 
@@ -110,7 +110,7 @@ function parseCpiDevnetBytes(rsText) {
 
 function renderGeneratedTs(parsed) {
   return [
-    '// Generated from crates/aspis-stark-program/DEVNET.md by scripts/sync-devnet.mjs.',
+    '// Generated from docs/DEVNET.md by scripts/sync-devnet.mjs.',
     '// Do not edit by hand; run `npm run sync-devnet` to regenerate.',
     "import type { Address } from '@solana/kit';",
     '',
@@ -122,7 +122,7 @@ function renderGeneratedTs(parsed) {
     '',
     '/**',
     ' * Program IDs for the Solana devnet deployment.',
-    ' * Single source of truth: `crates/aspis-stark-program/DEVNET.md` (cross-checked against `solmath_stark_cpi::devnet`).',
+    ' * Single source of truth: `docs/DEVNET.md` (cross-checked against `solmath_stark_cpi::devnet`).',
     ' */',
     'export const DEVNET_PROGRAMS: Readonly<ProgramIds> = Object.freeze({',
     `  verifier: '${parsed.verifier.programId}' as Address,`,

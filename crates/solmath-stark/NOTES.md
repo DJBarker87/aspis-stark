@@ -27,13 +27,13 @@ sBPF v3, platform tools v1.57. The largest verifier frame was 4,032 bytes.
 ## Reproduction and outcomes
 
 Use the release workspace with two build jobs and one test thread.
-The workspace run enabled `aspis-stark-air-payment-tests/fixture-proofs`
-and `aspis-stark-program/payment-conformance` and used
+The workspace run (source repository) enabled `aspis-stark-air-payment-tests/fixture-proofs`
+and `aspis-stark-program/payment-conformance` (crates not included here) and used
 `--no-fail-fast`. It passed 98 tests, including the large domain
 cases and the signed matrix with all 53 negative cases. All four
 ignored tests passed separately.
 
-* Follow [INTEGRATION.md](../aspis-stark-program/INTEGRATION.md) for the
+* Follow `INTEGRATION.md` of the source repository's `aspis-stark-program` (not included here) for the
   three ELFs, staged inputs and register trace. For `profile` use
   `STARK_PROFILE=masked-fib,masked-chain` and the CLI examples in
   [CLI.md](../solmath-stark-prover/CLI.md). Fresh proofs measured 604,762

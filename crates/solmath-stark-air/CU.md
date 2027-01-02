@@ -1,6 +1,6 @@
 # Compute units of the AIR interpreter on sBPF v3
 
-All figures are measured unless marked estimated. Harness: `crates/aspis-stark-air-payment-tests/bench` (`run.sh`), program built with Anza platform-tools v1.57 for `sbpfv3-solana-solana` with the verifier profile (fat LTO, one codegen unit, `opt-level = 2`, `panic = abort`), run in Mollusk 0.17.1 (loader v3, 256 KiB heap frame). Inputs: `BENCH_OUT=DIR cargo test --release --test payment_diff write_bench_inputs` and `--test ceiling_bench` in `crates/aspis-stark-air-payment-tests`. Each per-call figure is a difference of runs with different call counts, so decoding and setup cancel; `op 4` checks that the interpreter result equals `terminal_f5w24` before any timing.
+All figures are measured unless marked estimated. Harness: `aspis-stark-air-payment-tests/bench` (`run.sh`; source repository, not included here), program built with Anza platform-tools v1.57 for `sbpfv3-solana-solana` with the verifier profile (fat LTO, one codegen unit, `opt-level = 2`, `panic = abort`), run in Mollusk 0.17.1 (loader v3, 256 KiB heap frame). Inputs: `BENCH_OUT=DIR cargo test --release --test payment_diff write_bench_inputs` and `--test ceiling_bench` in `aspis-stark-air-payment-tests`. Each per-call figure is a difference of runs with different call counts, so decoding and setup cancel; `op 4` checks that the interpreter result equals `terminal_f5w24` before any timing.
 
 | Build | ELF SHA-256 prefix | ELF bytes |
 |---|---|---:|

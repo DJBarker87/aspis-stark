@@ -195,7 +195,7 @@ correspondence. The model does not use the prover rank check.
 
 ### Freeing helper randomness with existing instructions
 
-The [balanced trial](../aspis-stark-gadgets-payment-tests/examples/free_cells/balance.rs)
+The balanced trial (`aspis-stark-gadgets-payment-tests/examples/free_cells/balance.rs`, source repository, not included here)
 inserts one SELSUM on the union of all endpoint rows, using the two
 existing SELPROD blocks. It supplies that register as a to both LOGUP
 and the S9 subtraction. The prover can fill inactive positions independently
@@ -237,7 +237,7 @@ different state layout and a lower verifier cost before adding a wire mode.
 
 ## Reproduction
 
-The [release example](../aspis-stark-gadgets-payment-tests/examples/free_cells/main.rs)
+The release example (`aspis-stark-gadgets-payment-tests/examples/free_cells/main.rs`, source repository, not included here)
 uses the unmasked description hash and public inputs. It adjusts the C2
 count and D index in memory for U,V. Seeds 0 through 1,999 give C1 inputs
 SHA-256("free cells" || u64le(seed)). The other transcript payloads are
@@ -259,9 +259,9 @@ scope() {
   systemd-run --user --scope -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=0 \
     /usr/bin/time -f 'exit=%x wall=%e rss=%M swap=%W' "$@"
 }
-scope cargo build --release -j2 --locked --manifest-path aspis-stark-workspace/Cargo.toml \
+scope cargo build --release -j2 --locked \
   -p aspis-stark-gadgets-payment-tests --example free_cells
-exe=aspis-stark-workspace/target/release/examples/free_cells
+exe=target/release/examples/free_cells
 scope taskset -c 0,1 "$exe" 2000 > ranks.csv
 cmp ranks.csv crates/solmath-stark/free-cells.csv
 scope env BALANCED=1 taskset -c 0,1 "$exe" 2000 > balanced.csv

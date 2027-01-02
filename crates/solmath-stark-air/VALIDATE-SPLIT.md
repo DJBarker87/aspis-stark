@@ -47,9 +47,9 @@ Lean references are in `proofs/v2/starkgen/StarkGen/Bytecode/Checks.lean` and `S
    - `solmath-stark-explain`: 28 passed, 0 failed (`description_fuzz`: 1, `description_rules`: 16, `proof_cases`: 9, `proof_flips`: 2).
    - `solmath-stark-circuit`: 22 passed, 0 failed (`api_shape`: 2, `demos`: 6, `differential`: 5, `fib_e2e`: 1, `v2_features`: 8).
    - `solmath-stark-gadgets`: 38 passed, 0 failed (`basic`: 9, `e2e`: 5, `merkle`: 6, `poseidon`: 8, `review_c_circuits`: 1, `review_c_counting`: 1, `s9_positive`: 3, `templates`: 5).
-   - `aspis-stark-air-payment-tests`: 10 passed, 0 failed (`ceiling_bench`: 1, `payment_diff`: 6, `payment_scope`: 2, `sparse_layout`: 1).
+   - `aspis-stark-air-payment-tests` (source repository; not included here): 10 passed, 0 failed (`ceiling_bench`: 1, `payment_diff`: 6, `payment_scope`: 2, `sparse_layout`: 1).
    - `solmath-stark-prover` (`air_fib`, `air_chain`, `masking`): 4 passed, 0 failed.
-   - `aspis-stark-program` (`air_compat`, plus LiteSVM `masked` and `sparse` on post-split ELF): 7 passed, 0 failed (`air_compat`: 1, `masked`: 3, `sparse`: 3).
+   - `aspis-stark-program` (source repository, not included here; `air_compat`, plus LiteSVM `masked` and `sparse` on post-split ELF): 7 passed, 0 failed (`air_compat`: 1, `masked`: 3, `sparse`: 3).
 2. **Rust-vs-Lean differential vector suite** (`examples/lean_agreement.rs --release`, exit `0`):
    - `agreement.tsv` (`sha256=a344c9fd...`): 6,144 cases (3,114 accept, 3,030 reject), **0 disagreements**.
    - `active.tsv` (`sha256=837ae597...`): 451 cases (144 accept, 307 reject; S9 delta cases 448–450 all `Err(Error::ScopeHelperAlias)`), **0 disagreements**.
@@ -106,12 +106,12 @@ Every description's AIR ID and stored static `VERIFY` ceiling are identical befo
 
 ### S12 integration (`PIN-BASE`)
 
-After merging `archive/aspis-stark-fs` (`52034eb3246`), rule S12 (`separate_init`, `check_scope_domains`) was added at the end of `validate_impl` in `src/validate.rs` (borrow-free, no closures, matching Lean `s12` in `Checks.lean`):
+After merging revision `52034eb3246`, rule S12 (`separate_init`, `check_scope_domains`) was added at the end of `validate_impl` in `src/validate.rs` (borrow-free, no closures, matching Lean `s12` in `Checks.lean`):
 
 - **Rust-vs-Lean vector suite** (`examples/lean_agreement.rs --release`, exit `0`): `agreement.tsv` (6,144), `active.tsv` (451), `tests/vectors/s12_domains.tsv` (33: 12 accept, 21 reject; `sha256=eac9ab1c...`), `payment.v1` (`1c386467...`), `payment.v2` (`b87c089a...`), `tests/vectors/b3_public_input_delta.tsv` (7: 2 accept, 5 stricter-Rust `PublicTypes`). Total distinct TSV vectors: **6,628**, **0 disagreements**.
 - **Verbatim-oracle differential test** (`tests/validate_diff.rs --release`, exit `0`, 2.00 s): **240,412** inputs (`80,044 Ok`, `160,368 Err`, 28 distinct `Error` variants, all 9 `Located.section` values). Exact agreement on all non-S12 verdicts; **22** S12 diffs (old `Ok`, new `Err(Error::ScopeDomains)` with `section = Some("Protocol")`: 21 from `s12_domains.tsv` + 1 from the 240,379 mutation corpus), **0** other differences.
 - **sBPF v3 verifier ELF after S12**: `solmath_stark_verifier.so` **957,432 B** (+2,792 B over `61595b9a909`, SHA-256 `a250409e6641b196...`), `diag = 0`, largest frame `3,984 B` (`ok128::upper_le_pow2`), `validate::validate_impl` `2,432 B` (+72 B), build wall `31.18 s`, peak RSS `412,244 KiB`, swap `0`.
-- **`REGISTER_AIR` CU after S12** (LiteSVM 0.16.0, `crates/aspis-stark-program/tests/s12_register_cu.rs`): +255 to +256 CU across all 16 descriptions with unchanged byte lengths and AIR IDs (`fib-n10-b13`: 103,470; `fib-n12-b13`: 105,326; `chain-n10-b13`: 217,732; `masked-fib-prefix`: 103,992; `masked-chain-prefix`: 218,241; `allowlist-default`: 218,608; `allowlist-unmasked`: 292,987; `claim-default`: 273,382; `claim-unmasked`: 342,182; `preimage-default`: 156,366; `range-check-default`: 264,081; `fib-129-interval`: 97,422; `fib-900-interval`: 110,915; `fib-512-runs`: 101,076; `payment-v1`: 708,778; `payment-v2`: 751,800; S12 refusal `0x127`: 14,861 TX CU / 14,805 Verifier CU).
+- **`REGISTER_AIR` CU after S12** (LiteSVM 0.16.0, `aspis-stark-program/tests/s12_register_cu.rs`): +255 to +256 CU across all 16 descriptions with unchanged byte lengths and AIR IDs (`fib-n10-b13`: 103,470; `fib-n12-b13`: 105,326; `chain-n10-b13`: 217,732; `masked-fib-prefix`: 103,992; `masked-chain-prefix`: 218,241; `allowlist-default`: 218,608; `allowlist-unmasked`: 292,987; `claim-default`: 273,382; `claim-unmasked`: 342,182; `preimage-default`: 156,366; `range-check-default`: 264,081; `fib-129-interval`: 97,422; `fib-900-interval`: 110,915; `fib-512-runs`: 101,076; `payment-v1`: 708,778; `payment-v2`: 751,800; S12 refusal `0x127`: 14,861 TX CU / 14,805 Verifier CU).
 
 ## Charon and Aeneas translation check
 

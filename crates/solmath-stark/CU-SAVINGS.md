@@ -46,7 +46,7 @@ Total verifier ELF size dropped from `957,432` B (`41f570c0d3fa5882`) to **`935,
 Every committed code step passed the full release verification suite on `BUILD_HOST` inside a memory-capped scope (`MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=0`):
 - `cargo test --workspace --release` (`0` failures);
 - `lean_agreement` across `6,628` distinct TSV vectors (`agreement.tsv` `6,144`, `active.tsv` `451`, `s12_domains.tsv` `33`, plus `payment.v1`, `payment.v2`, `b3_public_input_delta.tsv`, `0` disagreements);
-- `aspis-stark-program` full matrix + `ownmask` (`declared_transactions`) + `templates`;
+- `aspis-stark-program` (source repository; not included here) full matrix + `ownmask` (`declared_transactions`) + `templates`;
 - `declared_vectors` (`4,139` proof mutations and negative cases);
 - zero sBPF stack-frame overflow diagnostics (`diag=0`, `maxframe=3984`).
 

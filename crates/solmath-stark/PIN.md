@@ -1,6 +1,6 @@
 # `solmath-stark` Pin Summary
 
-- **Pin source commit:** `aspis-stark-pinlean` head (recorded in final commit message; Rust/ELF source `57e5c80ef55`; Lean replay source `1a5c5de36a0`).
+- **Pin source commit:** recorded in the final commit message (Rust/ELF source `57e5c80ef55`; Lean replay source `1a5c5de36a0`).
 - **Tools:** `rustc 1.94.1`, `cargo 1.94.1`, `solana-cargo-build-sbf 2.3.0`, Solana `platform-tools v1.57` (`rustc 1.95.0-dev`, `--arch v3`), `solana-core 4.5.2`, `charon 0.1.315` (`57aa2359bb3e...`), `aeneas 0d21a9ec` (`230ee9f0c490...`), `nightly-2026-09-17`, `Lean 4.36.0-rc2` (`b35cb10cf2ce`).
 
 ## Deployed Programs and Reproducible ELFs (Devnet `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`)
@@ -65,4 +65,4 @@ Committed header slice `SolmathStarkAirHeader` (`emit_slices.sh`, zero overlay) 
 - Build, benchmarks, and verification gates: `crates/solmath-stark/PIN-CANDIDATE.md`
 - Three-crate extraction digests and slice check: `proofs/v2/starkgen/translate/PIN-TRANSLATION.md`
 - Clean Lean replay and axioms audit: `proofs/v2/starkgen/REPLAY-PIN.md`
-- Devnet deployments, upgrades, VERIFY flows, and refusals: `crates/aspis-stark-program/DEVNET.md`
+- Devnet deployments, upgrades, VERIFY flows, and refusals: `docs/DEVNET.md`

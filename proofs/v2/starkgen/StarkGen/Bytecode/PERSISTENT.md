@@ -134,9 +134,9 @@ additional charge is 28/B by [retry_loss](SeededRetry.lean).
 [Fresh.loop](SeededFresh.lean) also defines the fallible seed-source
 branch. The statistical theorem uses successful independent draws.
 
-The source references are `aspis-stark-main` at
+The source references are
 `a820e9524732505d35fc0cbb616f0680101ef48a` and the separate
-`aspis-stark-retry` helper in `solmath-stark-prover/src/air.rs` at
+retry helper in `solmath-stark-prover/src/air.rs` at
 `051247f81d9ad2af45c1200eb1f5ed9aafe792da`.
 Applying the model comparison to Rust requires a refinement from
 successful validation and allocation, consistent description and

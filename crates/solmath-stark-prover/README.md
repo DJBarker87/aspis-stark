@@ -18,15 +18,15 @@ Generic Circle STARK prover for any `solmath-stark` configuration or registered 
 ## CLI example (`prove_air`)
 
 ```sh
-cargo run --manifest-path aspis-stark-workspace/Cargo.toml --release \
+cargo run --release \
   -p solmath-stark-prover --example prove_air -- \
   demo fib 10 13 21 out/fib
 
-cargo run --manifest-path aspis-stark-workspace/Cargo.toml --release \
+cargo run --release \
   -p solmath-stark-prover --example prove_air -- \
   prove out/fib/air.bin out/fib/trace.bin out/fib/public.bin out/fib/proof.bin
 
-cargo run --manifest-path aspis-stark-workspace/Cargo.toml --release \
+cargo run --release \
   -p solmath-stark-prover --example prove_air -- \
   verify out/fib/air.bin out/fib/public.bin out/fib/proof.bin
 ```

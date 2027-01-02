@@ -48,4 +48,4 @@ Checked against `AIR-FORMAT.md` section 3.1.1 and `validate.rs` on branch `solma
 | `crates/solmath-stark-gadgets/tests/{basic,poseidon,merkle,e2e}.rs` | Passing (28 tests) | All basic, amount, Poseidon2, Merkle, and E2E gadget suites |
 | `crates/solmath-stark-gadgets/examples/template_*.rs` | Passing (4 binaries, 20–31 lines each) | Runnable template examples with prove, verify, and tamper refusal |
 | `crates/solmath-stark-gadgets/examples/{allowlist,transfer,hash_chain}.rs` | Passing (3 binaries) | Custom gadget-composed examples |
-| `crates/aspis-stark-gadgets-payment-tests/tests/payment_from_gadgets.rs` | Passing (3 tests) | 6 real V2 fixtures, 15 mutation cases, cost breakdown vs `payment_air()` (`1,363,701 CU <= 1,390,000 CU`), E2E prove/verify/tamper for transfer and withdrawal |
+| `aspis-stark-gadgets-payment-tests/tests/payment_from_gadgets.rs` (source repository; not included here) | Passing (3 tests) | 6 real V2 fixtures, 15 mutation cases, cost breakdown vs `payment_air()` (`1,363,701 CU <= 1,390,000 CU`), E2E prove/verify/tamper for transfer and withdrawal |

@@ -179,8 +179,8 @@ The bridge that the payment instantiation needs is the equality of
 payment configuration: for every trace and all coins,
 
 * `rows z t r i` equals the payment's lane `i` (seven `POS2` lanes, the 24
-  payment lanes, then the two `LOGUP` lanes, the order of
-  `crates/aspis-stark-air-payment-tests/tests/payment/mod.rs`);
+  payment lanes, then the two `LOGUP` lanes, the order of the payment
+  description in `PaymentData.lean`);
 * `sums t j` equals the payment's helper sum `j`;
 * `link t i` equals the payment's copy difference `i`;
 * `terminal` equals the payment's `terminalAt`.

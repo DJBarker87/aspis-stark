@@ -15,7 +15,7 @@ no-entrypoint = []
 # Compute-unit markers around the public-input construction and the CPI (measurement builds only).
 cu-marks = []
 # Test-harness build: the verifier at the fixed address [0x53; 32] of the LiteSVM matrix
-# (crates/aspis-stark-program/tests) instead of the devnet verifier id.
+# tests of the source repository (not included here) instead of the devnet verifier id.
 harness-ids = []
 
 [dependencies]

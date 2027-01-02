@@ -6,7 +6,7 @@
 #   build-sbf.sh PROGRAM_DIR OUT_DIR [FEATURES]
 #
 # PROGRAM_DIR is programs/solmath-stark-verifier, programs/solmath-stark-example-caller or
-# programs/aspis-upload (the last builds in the repository workspace). With DBG=1 the
+# programs/aspis-upload (the last is its own workspace with its own Cargo.lock). With DBG=1 the
 # build keeps line tables (for the instruction profile) and writes the disassembly.
 # Output: OUT_DIR/{*.so,build.log,time,sha,diag,frames} where `frames` lists the stack
 # use of the 20 largest frames.

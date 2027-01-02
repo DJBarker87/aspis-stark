@@ -6,7 +6,7 @@
 #   - air_builder -> SolmathStarkAirBuilder (crates/solmath-stark-air --features builder: builder::decode)
 #   - prover      -> SolmathStarkProver     (crates/solmath-stark-prover --features serial: proving core + aux)
 #
-# Requires: ASPIS_TOOLS_BIN (verified against proofs/v2/extract/tools.sha256).
+# Requires: ASPIS_TOOLS_BIN (verified against proofs/v2/starkgen/translate/tools.sha256).
 # Usage: bash emit_all_crates.sh <repo_root> <work_dir> [stark air air_builder prover]
 set -euo pipefail
 
@@ -19,9 +19,12 @@ fi
 
 : "${ASPIS_TOOLS_BIN:?set ASPIS_TOOLS_BIN to the pinned charon/aeneas bin directory}"
 mkdir -p "$WORK"
+# Workspace manifest relative to REPO, and the pinned tool hashes (both overridable).
+MANIFEST=${MANIFEST:-Cargo.toml}
+TOOLS_SHA256=${TOOLS_SHA256:-$REPO/proofs/v2/starkgen/translate/tools.sha256}
 
 (cd "$ASPIS_TOOLS_BIN" && sha256sum charon charon-driver aeneas) >"$WORK/tools.sha256"
-diff -u "$REPO/proofs/v2/extract/tools.sha256" "$WORK/tools.sha256"
+diff -u "$TOOLS_SHA256" "$WORK/tools.sha256"
 
 unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_ENCODED_RUSTFLAGS CHARON_TOOLCHAIN_IS_IN_PATH
 export RUSTUP_TOOLCHAIN=nightly-2026-09-17
@@ -63,7 +66,7 @@ for target in "$@"; do
                 --start-from "solmath_stark::masking::below" \
                 --start-from "solmath_stark::evaluator::NoZk" \
                 --dest-file "$OUT/out.llbc" \
-                -- --manifest-path aspis-stark-workspace/Cargo.toml \
+                -- --manifest-path "$MANIFEST" \
                 -p solmath-stark --lib --offline --locked --jobs 2
             ;;
         air)
@@ -75,7 +78,7 @@ for target in "$@"; do
                 --exclude "solmath_stark_air::validate::{core::fmt::Debug<solmath_stark_air::validate::Located>}" \
                 --exclude "solmath_stark_air::interface::evaluate_pieces" \
                 --dest-file "$OUT/out.llbc" \
-                -- --manifest-path aspis-stark-workspace/Cargo.toml \
+                -- --manifest-path "$MANIFEST" \
                 -p solmath-stark-air --lib --offline --locked --jobs 2
             ;;
         air_builder)
@@ -86,7 +89,7 @@ for target in "$@"; do
                 --include core::option::Option --include core::result::Result \
                 --start-from "solmath_stark_air::builder::decode" \
                 --dest-file "$OUT/out.llbc" \
-                -- --manifest-path aspis-stark-workspace/Cargo.toml \
+                -- --manifest-path "$MANIFEST" \
                 -p solmath-stark-air --features builder --lib --offline --locked --jobs 2
             ;;
         prover)
@@ -109,7 +112,7 @@ for target in "$@"; do
                 --start-from "solmath_stark_prover::poseidon24::permute_block" \
                 --start-from "solmath_stark_prover::hash::Sha256" \
                 --dest-file "$OUT/out.llbc" \
-                -- --manifest-path aspis-stark-workspace/Cargo.toml \
+                -- --manifest-path "$MANIFEST" \
                 -p solmath-stark-prover --features serial --lib --offline --locked --jobs 2
             ;;
         *)
